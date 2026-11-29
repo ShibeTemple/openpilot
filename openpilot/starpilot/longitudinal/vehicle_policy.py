@@ -8,7 +8,7 @@ from opendbc.car.gm.bolt_cc import policy_for as bolt_cc_policy_for
 from opendbc.car.gm.longitudinal import policy_for as gm_pedal_policy_for, volt_policy_for, euv_policy_for, ascm_policy_for, sdgm_policy_for
 
 from opendbc.car.gm.cc_longitudinal import policy_for as volt_cc_policy_for
-from opendbc.car.mazda.gen2_longitudinal import policy_for as mazda_gen2_policy_for
+from opendbc.car.mazda.bradley import gen2_long_policy_for as mazda_gen2_policy_for  # Bradley's menu
 from opendbc.car.gm.suburban import (policy_for as suburban_policy_for,
                                      stopping_decel_rate as gm_suburban_stopping_decel_rate)
 from opendbc.car.hyundai.g90_longitudinal import (stopping_decel_rate as hyundai_stopping_decel_rate,

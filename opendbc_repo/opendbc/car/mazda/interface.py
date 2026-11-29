@@ -147,4 +147,5 @@ class CarInterface(CarInterfaceBase):
       ret.openpilotLongitudinalControl = False
       if p.get_bool("ManualTransmission"):
         ret.flags |= MazdaSafetyFlags.MANUAL_TRANSMISSION.value
-    return ret
+    from opendbc.car.mazda.bradley import apply_car_params  # Bradley's menu
+    return apply_car_params(candidate, ret)
