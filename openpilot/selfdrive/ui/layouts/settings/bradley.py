@@ -39,17 +39,22 @@ TOGGLES = (
    "<li><b>Brake overshoot cap:</b> ON feedback may brake at most 0.1 m/s² past the plan · OFF none</li>" +
    "<li><b>Go-delay at a stop:</b> ON 0.2 s of steady 'go' before pulling away · OFF none</li>" +
    "<li><b>Actuator delay, stop accel, start speed:</b> same either way (0.35 s, −0.5 m/s², 0.2 m/s)</li></ul>" +
-   "Has no effect in MRCC Only mode."),
+   "No effect in MRCC mode. In MRCC S&G mode only the go-delay matters (it times when the comma releases a stop)."),
 )
 
-LONG_MODES = ("Blended", "openpilot", "MRCC")
+LONG_MODES = ("Blended", "openpilot", "MRCC", "MRCC S&G")
 LONG_MODE_DESCRIPTION = (
   "Who controls gas and brake. openpilot always steers." +
   "<ul><li><b>Blended:</b> MRCC while cruising; crossfades to openpilot below 6.5 mph, at the 1-bar distance setting, " +
   "in experimental mode, and when a lead car is closer than 0.9 s or under 12 s to impact.</li>" +
   "<li><b>openpilot:</b> openpilot controls speed at all times (camera-based; MRCC's request is ignored).</li>" +
   "<li><b>MRCC:</b> stock Mazda radar cruise controls speed at all times; openpilot passes its commands through " +
-  "unchanged. Experimental mode and the longitudinal tune do nothing. StarPilot's always-on lateral is unavailable.</li></ul>" +
+  "unchanged, including stops: after ~3 s stopped, press Resume or tap the gas. Experimental mode and the " +
+  "longitudinal tune do nothing. StarPilot's always-on lateral is unavailable.</li>" +
+  "<li><b>MRCC S&G:</b> MRCC controls gas and brake, but the comma handles stop-and-go: it holds the car at a " +
+  "stop (up to 6 s) and releases it when openpilot's planner (camera) says the lead has moved, you press the gas, " +
+  "or MRCC asks to resume. Like MoreTore's mazda-frogpilot with openpilot long off. Whether MRCC then pulls away " +
+  "on its own after a long stop is untested on GEN2.</li></ul>" +
   "In every mode the stock ACC command is relayed through the comma, so a comma fault still interrupts MRCC.")
 
 
@@ -70,14 +75,18 @@ def _toggle_callback(item, key: str, state: bool) -> bool:
 
 
 def _current_long_mode() -> int:
-  if bradley.load()[bradley.MRCC_ONLY]:
+  settings = bradley.load()
+  if settings[bradley.MRCC_ONLY]:
     return 2
+  if settings[bradley.MRCC_SNG]:
+    return 3
   return 0 if Params().get_bool("BlendedACC") else 1
 
 
 def _long_mode_callback(item, index: int) -> None:
   try:
     bradley.save(bradley.MRCC_ONLY, index == 2)
+    bradley.save(bradley.MRCC_SNG, index == 3)
     if index in (0, 1):
       Params().put_bool("BlendedACC", index == 0, block=True)
   except OSError:
@@ -93,7 +102,7 @@ def bradley_menu_items() -> list:
   mode_holder = {}
   mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),
                               buttons=[lambda m=m: tr(m) for m in LONG_MODES], selected_index=_current_long_mode(),
-                              button_width=255, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
+                              button_width=230, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
                               icon="speed_limit.png")
   mode_holder["item"] = mode
   items.append(mode)

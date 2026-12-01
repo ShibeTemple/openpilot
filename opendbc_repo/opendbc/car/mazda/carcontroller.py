@@ -228,6 +228,8 @@ class CarController(CarControllerBase):
                                    float(np.interp(lead_headway, LEAD_PENALTY_HEADWAY, LEAD_PENALTY)),
                                    TRANSITION_TIME_MIN)
 
+      from opendbc.car.mazda.bradley import mrcc_accel_command  # Bradley's menu
+      sent_accel = mrcc_accel_command(self.CP, CS, sent_accel)  # Bradley's menu: MRCC + comma stop-and-go
       resume = False
       hold = False
       if Timer.interval(2): # send ACC command at 50hz

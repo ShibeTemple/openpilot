@@ -6,6 +6,7 @@ Everything lives in this file so merges from 27jwong/openpilot mazda-starpilot t
 possible. Hooks into his code are single lines tagged "Bradley's menu":
   - opendbc/car/mazda/interface.py, end of _get_params:  return apply_car_params(candidate, ret)
   - opendbc/car/mazda/interface.py, end of the module:   apply_torque_curve(NON_LINEAR_TORQUE_PARAMS)
+  - opendbc/car/mazda/carcontroller.py, before the ACC send block: stock ACCEL_CMD in MRCC + stop-and-go mode
   - opendbc/car/mazda/carcontroller.py, before create_acc_cmd: stock HOLD/RESUME in MRCC mode
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
@@ -17,6 +18,7 @@ interface is built, so a change takes effect on the next onroad start.
 """
 import json
 import os
+from functools import cache
 
 from opendbc.car.mazda.gen2_longitudinal import policy_for as _jwong_gen2_policy_for
 from opendbc.car.mazda.values import CAR
@@ -29,12 +31,16 @@ LATERAL_TUNE = "JwongLateralTune"
 GEN2_LONG_TUNE = "JwongGen2LongTune"
 # MRCC drives longitudinal alone; openpilot steers only. Blended vs openpilot-only stays on BlendedACC.
 MRCC_ONLY = "MrccOnly"
+# MRCC's acceleration request goes to the car unmodified, but openpilot longitudinal stays registered so the
+# comma's standstill hold / pull-away logic still runs (MoreTore mazda-frogpilot's behaviour with alpha long off)
+MRCC_SNG = "MrccStopAndGo"
 
 DEFAULTS = {
   TIRE_CORRECTION: False,
   LATERAL_TUNE: True,
   GEN2_LONG_TUNE: True,
   MRCC_ONLY: False,
+  MRCC_SNG: False,
 }
 # names used before 2026-12-01
 LEGACY_KEYS = {"JwongSteerDelay": LATERAL_TUNE}
@@ -107,6 +113,21 @@ def apply_torque_curve(curves: dict) -> None:
   """Runs at interface import in every process: controlsd builds its torque map from this dict, not CarParams."""
   if CAR.MAZDA_CX_30 in curves and not load()[LATERAL_TUNE]:
     curves[CAR.MAZDA_CX_30] = MORETORE_TORQUE_CURVE
+
+
+@cache
+def _mrcc_sng_enabled() -> bool:
+  # read once per process: carcontroller calls this every frame, and a mode change restarts openpilot
+  settings = load()
+  return settings[MRCC_SNG] and not settings[MRCC_ONLY]
+
+
+def mrcc_accel_command(cp, cs, sent_accel):
+  """MRCC + stop-and-go: put the stock ACCEL_CMD back over whatever openpilot/blend wrote, and report it."""
+  if cp.carFingerprint != CAR.MAZDA_CX_30 or not cp.openpilotLongitudinalControl or not _mrcc_sng_enabled():
+    return sent_accel
+  cs.acc["ACCEL_CMD"] = cs.cp.vl["ACC"]["ACCEL_CMD"]
+  return (cs.acc["ACCEL_CMD"] - 2000) / 200 if cs.acc["ACC_ENABLED"] else None
 
 
 def gen2_long_policy_for(cp):
