@@ -1937,6 +1937,8 @@ class StarMainLayout(MainLayout):
     device_scroller._items.insert(1, device_scroller._items.pop())
     toggle_items = self._large_panels[Destination.TOGGLES]._scroller._items
     toggle_items.insert(2, text_item("Safe Mode", "N/A"))
+    from openpilot.selfdrive.ui.layouts.settings.bradley import add_bradley_menu  # Bradley's menu
+    add_bradley_menu(toggle_items)  # Bradley's menu
     from openpilot.common.hardware import HARDWARE
     if cooling_available():
       self._add_aggressive_cooling(self._large_panels[Destination.DEVICE])

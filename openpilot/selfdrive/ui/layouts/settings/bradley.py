@@ -1,9 +1,12 @@
-"""Bradley's Menu: toggles for 27jwong's car-specific CX-30 changes. Logic lives in opendbc/car/mazda/bradley.py."""
+"""Bradley's Menu: toggles for 27jwong's car-specific CX-30 changes. Logic lives in opendbc/car/mazda/bradley.py.
+
+StarPilot's settings rail is a fixed, pixel-positioned list that is already full on a comma 3, so the menu is a
+section at the top of the Toggles page. The single hook is in starpilot/ui/runtime_app.py (search "Bradley's menu").
+"""
 from opendbc.car.mazda import bradley
 from openpilot.common.params import Params
-from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import toggle_item
-from openpilot.system.ui.widgets.scroller_tici import Scroller
+from openpilot.common.swaglog import cloudlog
+from openpilot.system.ui.widgets.list_view import text_item, toggle_item
 from openpilot.system.ui.lib.multilang import tr
 
 RESTART_NOTE = " Applies on the next drive; changing it will restart openpilot if the car is powered on."
@@ -23,34 +26,30 @@ TOGGLES = (
 )
 
 
-class BradleyLayout(Widget):
-  def __init__(self):
-    super().__init__()
-    self._params = Params()
-    settings = bradley.load()
-    self._toggles = {}
-    for key, title, desc in TOGGLES:
-      self._toggles[key] = toggle_item(
-        lambda t=title: tr(t),
-        lambda d=desc: tr(d) + tr(RESTART_NOTE),
-        settings[key],
-        callback=lambda state, k=key: self._toggle_callback(state, k),
-        icon="chffr_wheel.png",
-      )
-    self._scroller = Scroller(list(self._toggles.values()), line_separator=True, spacing=0)
-
-  def _toggle_callback(self, state: bool, key: str):
+def _toggle_callback(item, key: str, state: bool) -> bool:
+  try:
     bradley.save(key, state)
-    self._toggles[key].action_item.set_state(state)
-    self._params.put_bool("OnroadCycleRequested", True, block=True)
-    return True
+  except OSError:
+    cloudlog.exception("bradley menu: failed to save %s", key)
+    item.action_item.set_state(bradley.load()[key])  # show what is actually stored
+    return False
+  item.action_item.set_state(state)
+  Params().put_bool("OnroadCycleRequested", True, block=True)
+  return True
 
-  def show_event(self):
-    super().show_event()
-    self._scroller.show_event()
-    settings = bradley.load()
-    for key, toggle in self._toggles.items():
-      toggle.action_item.set_state(settings[key])
 
-  def _render(self, rect):
-    self._scroller.render(rect)
+def bradley_menu_items() -> list:
+  settings = bradley.load()
+  items = [text_item(lambda: tr("Bradley's Menu"), lambda: tr("27jwong CX-30 tuning"))]
+  for key, title, desc in TOGGLES:
+    holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
+    item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d) + tr(RESTART_NOTE), settings[key],
+                       callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state), icon="chffr_wheel.png")
+    holder["item"] = item
+    items.append(item)
+  return items
+
+
+def add_bradley_menu(items: list) -> None:
+  """Insert the menu at the top of a settings scroller's item list."""
+  items[0:0] = bradley_menu_items()
