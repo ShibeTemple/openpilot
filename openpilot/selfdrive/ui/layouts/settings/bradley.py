@@ -1,29 +1,60 @@
-"""Bradley's Menu: toggles for 27jwong's car-specific CX-30 changes. Logic lives in opendbc/car/mazda/bradley.py.
+"""Bradley's Menu: CX-30 settings over 27jwong's branch. Logic lives in opendbc/car/mazda/bradley.py.
 
 StarPilot's settings rail is a fixed, pixel-positioned list that is already full on a comma 3, so the menu is a
 section at the top of the Toggles page. The single hook is in starpilot/ui/runtime_app.py (search "Bradley's menu").
+Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comparisons are ON/OFF lists.
 """
 from opendbc.car.mazda import bradley
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.system.ui.widgets.list_view import text_item, toggle_item
+from openpilot.system.ui.widgets.list_view import multiple_button_item, text_item, toggle_item
 from openpilot.system.ui.lib.multilang import tr
 
-RESTART_NOTE = " Applies on the next drive; changing it will restart openpilot if the car is powered on."
+RESTART_NOTE = "<br><br>Applies on the next drive; changing it restarts openpilot if the car is on."
 
 TOGGLES = (
   (bradley.TIRE_CORRECTION,
    "27jwong Tire Speed Correction",
-   "Scales wheel speed by 2285/2179 (+4.9%) for 27jwong's oversized tires. Leave OFF on stock-size tires, " +
-   "or openpilot will think you are going ~5% faster than you are."),
-  (bradley.STEER_DELAY,
-   "27jwong Lateral Tune (Steer Delay)",
-   "ON: steerActuatorDelay 0.25 s, identified from 27jwong's CX-30 logs. OFF: 0.1 s, the Mazda default."),
+   "Speed correction for 27jwong's oversized tires (2285 mm vs the stock 2179 mm circumference)." +
+   "<ul><li><b>ON (27jwong):</b> wheel speed × 1.049</li>" +
+   "<li><b>OFF (stock tire size):</b> wheel speed × 1.000</li></ul>" +
+   "Leave OFF unless your tires are 27jwong's size, or openpilot will think you are going ~5% faster than you are."),
+  (bradley.LATERAL_TUNE,
+   "Lateral Tune: 27jwong / MoreTore",
+   "Steering tune. <b>ON</b> = 27jwong (fitted to his CX-30) · <b>OFF</b> = MoreTore StarPilot-dev." +
+   "<ul><li><b>Steer delay:</b> ON 0.25 s · OFF 0.5 s</li>" +
+   "<li><b>Torque curve a, b, c, offset:</b> ON 6.694, 0.712, 0.215, +0.023 · OFF 4.687, 0.800, 0.182, none</li>" +
+   "<li><b>Lat-accel factor:</b> ON 1.1 · OFF 1.45</li>" +
+   "<li><b>Friction:</b> ON 0.367 · OFF 0.238</li>" +
+   "<li><b>Center of mass from front:</b> ON 41% · OFF 38% of wheelbase</li></ul>" +
+   "Steering limits and the steering controller are the same either way."),
   (bradley.GEN2_LONG_TUNE,
-   "27jwong Longitudinal Tune (GEN2)",
-   "ON: 27jwong's CX-30 gas/brake PI tune and standstill go-delay (gen2_longitudinal.py). " +
-   "OFF: the stock Mazda GEN2 longitudinal PI gains."),
+   "Longitudinal Tune: 27jwong / MoreTore",
+   "Gas/brake tune used whenever openpilot controls speed. <b>ON</b> = 27jwong (gen2_longitudinal.py) · " +
+   "<b>OFF</b> = MoreTore StarPilot-dev." +
+   "<ul><li><b>Proportional gain (kp):</b> ON 0.2–0.5 by speed · OFF 0</li>" +
+   "<li><b>Integral gain (ki):</b> ON 1.0 · OFF 0.1</li>" +
+   "<li><b>Feedforward:</b> both pass the planner's request straight through</li>" +
+   "<li><b>Speed-error filter:</b> ON 0.10 s low-pass (bypassed above 1.5 m/s²) · OFF none</li>" +
+   "<li><b>Brake overshoot cap:</b> ON feedback may brake at most 0.1 m/s² past the plan · OFF none</li>" +
+   "<li><b>Go-delay at a stop:</b> ON 0.2 s of steady 'go' before pulling away · OFF none</li>" +
+   "<li><b>Actuator delay, stop accel, start speed:</b> same either way (0.35 s, −0.5 m/s², 0.2 m/s)</li></ul>" +
+   "Has no effect in MRCC Only mode."),
 )
+
+LONG_MODES = ("Blended", "openpilot", "MRCC")
+LONG_MODE_DESCRIPTION = (
+  "Who controls gas and brake. openpilot always steers." +
+  "<ul><li><b>Blended:</b> MRCC while cruising; crossfades to openpilot below 6.5 mph, at the 1-bar distance setting, " +
+  "in experimental mode, and when a lead car is closer than 0.9 s or under 12 s to impact.</li>" +
+  "<li><b>openpilot:</b> openpilot controls speed at all times (camera-based; MRCC's request is ignored).</li>" +
+  "<li><b>MRCC:</b> stock Mazda radar cruise controls speed at all times; openpilot passes its commands through " +
+  "unchanged. Experimental mode and the longitudinal tune do nothing. StarPilot's always-on lateral is unavailable.</li></ul>" +
+  "In every mode the stock ACC command is relayed through the comma, so a comma fault still interrupts MRCC.")
+
+
+def _request_restart() -> None:
+  Params().put_bool("OnroadCycleRequested", True, block=True)
 
 
 def _toggle_callback(item, key: str, state: bool) -> bool:
@@ -34,13 +65,39 @@ def _toggle_callback(item, key: str, state: bool) -> bool:
     item.action_item.set_state(bradley.load()[key])  # show what is actually stored
     return False
   item.action_item.set_state(state)
-  Params().put_bool("OnroadCycleRequested", True, block=True)
+  _request_restart()
   return True
+
+
+def _current_long_mode() -> int:
+  if bradley.load()[bradley.MRCC_ONLY]:
+    return 2
+  return 0 if Params().get_bool("BlendedACC") else 1
+
+
+def _long_mode_callback(item, index: int) -> None:
+  try:
+    bradley.save(bradley.MRCC_ONLY, index == 2)
+    if index in (0, 1):
+      Params().put_bool("BlendedACC", index == 0, block=True)
+  except OSError:
+    cloudlog.exception("bradley menu: failed to save long mode")
+  item.action_item.set_selected_button(_current_long_mode())
+  _request_restart()
 
 
 def bradley_menu_items() -> list:
   settings = bradley.load()
-  items = [text_item(lambda: tr("Bradley's Menu"), lambda: tr("27jwong CX-30 tuning"))]
+  items = [text_item(lambda: tr("Bradley's Menu"), lambda: tr("CX-30 tuning"))]
+
+  mode_holder = {}
+  mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),
+                              buttons=[lambda m=m: tr(m) for m in LONG_MODES], selected_index=_current_long_mode(),
+                              button_width=255, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
+                              icon="speed_limit.png")
+  mode_holder["item"] = mode
+  items.append(mode)
+
   for key, title, desc in TOGGLES:
     holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
     item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d) + tr(RESTART_NOTE), settings[key],

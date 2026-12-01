@@ -255,6 +255,8 @@ class CarController(CarControllerBase):
           self.hold_delay.reset() # reset the hold delay
 
         resume = self.resume_timer.active() # stay on for 0.5s to release the brake. This allows the car to move.
+        if not self.CP.openpilotLongitudinalControl:  # Bradley's menu: MRCC-only passes stock HOLD/RESUME through
+          hold, resume = bool(CS.acc["HOLD"]), bool(CS.acc["RESUME"])  # Bradley's menu
         can_sends.append(mazdacan.create_acc_cmd(self.packer, CS.acc, hold, resume))
 
 

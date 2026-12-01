@@ -149,3 +149,7 @@ class CarInterface(CarInterfaceBase):
         ret.flags |= MazdaSafetyFlags.MANUAL_TRANSMISSION.value
     from opendbc.car.mazda.bradley import apply_car_params  # Bradley's menu
     return apply_car_params(candidate, ret)
+
+
+from opendbc.car.mazda.bradley import apply_torque_curve  # noqa: E402  Bradley's menu
+apply_torque_curve(NON_LINEAR_TORQUE_PARAMS)  # Bradley's menu
