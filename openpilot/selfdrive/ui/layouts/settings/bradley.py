@@ -19,19 +19,10 @@ TOGGLES = (
    "<ul><li><b>ON (27jwong):</b> wheel speed × 1.049</li>" +
    "<li><b>OFF (stock tire size):</b> wheel speed × 1.000</li></ul>" +
    "Leave OFF unless your tires are 27jwong's size, or openpilot will think you are going ~5% faster than you are."),
-  (bradley.LATERAL_TUNE,
-   "Lateral Tune: 27jwong / MoreTore",
-   "Steering tune. <b>ON</b> = 27jwong (fitted to his CX-30) · <b>OFF</b> = MoreTore StarPilot-dev." +
-   "<ul><li><b>Steer delay:</b> ON 0.25 s · OFF 0.5 s</li>" +
-   "<li><b>Torque curve a, b, c, offset:</b> ON 6.694, 0.712, 0.215, +0.023 · OFF 4.687, 0.800, 0.182, none</li>" +
-   "<li><b>Lat-accel factor:</b> ON 1.1 · OFF 1.45</li>" +
-   "<li><b>Friction:</b> ON 0.367 · OFF 0.238</li>" +
-   "<li><b>Center of mass from front:</b> ON 41% · OFF 38% of wheelbase</li></ul>" +
-   "Steering limits and the steering controller are the same either way."),
   (bradley.GEN2_LONG_TUNE,
    "Longitudinal Tune: 27jwong / MoreTore",
    "Gas/brake tune used whenever openpilot controls speed. <b>ON</b> = 27jwong (gen2_longitudinal.py) · " +
-   "<b>OFF</b> = MoreTore StarPilot-dev." +
+   "<b>OFF</b> = MoreTore (identical in StarPilot-dev and mazda-frogpilot)." +
    "<ul><li><b>Proportional gain (kp):</b> ON 0.2–0.5 by speed · OFF 0</li>" +
    "<li><b>Integral gain (ki):</b> ON 1.0 · OFF 0.1</li>" +
    "<li><b>Feedforward:</b> both pass the planner's request straight through</li>" +
@@ -41,6 +32,20 @@ TOGGLES = (
    "<li><b>Actuator delay, stop accel, start speed:</b> same either way (0.35 s, −0.5 m/s², 0.2 m/s)</li></ul>" +
    "No effect in MRCC mode. In MRCC S&G mode only the go-delay matters (it times when the comma releases a stop)."),
 )
+
+LATERAL_PROFILES = ((bradley.JWONG, "27jwong"), (bradley.MORETORE, "MoreTore"), (bradley.FROGPILOT, "FrogPilot"))
+LATERAL_DESCRIPTION = (
+  "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
+  "<b>FrogPilot</b> = mazda-frogpilot (your previous branch)." +
+  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot 0.335 s (openpilot adds 0.2 s to each)</li>" +
+  "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · MoreTore and FrogPilot " +
+  "4.687, 0.800, 0.182, none</li>" +
+  "<li><b>Lat-accel factor:</b> 27jwong 1.1 · MoreTore 1.45 · FrogPilot 1.45</li>" +
+  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot 0.33</li>" +
+  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot 41% of wheelbase</li>" +
+  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot no</li></ul>" +
+  "Steering limits are the same in all three. FrogPilot copies that branch's tune values; StarPilot's newer " +
+  "steering controller code is still used, so it is a close replica, not an identical one.")
 
 LONG_MODES = ("Blended", "openpilot", "MRCC", "MRCC S&G")
 LONG_MODE_DESCRIPTION = (
@@ -95,6 +100,20 @@ def _long_mode_callback(item, index: int) -> None:
   _request_restart()
 
 
+def _lateral_callback(item, index: int) -> None:
+  try:
+    bradley.save(bradley.LATERAL_PROFILE, LATERAL_PROFILES[index][0])
+  except (OSError, ValueError):
+    cloudlog.exception("bradley menu: failed to save lateral profile")
+  item.action_item.set_selected_button(_current_lateral_profile())
+  _request_restart()
+
+
+def _current_lateral_profile() -> int:
+  current = bradley.load()[bradley.LATERAL_PROFILE]
+  return next(i for i, (key, _) in enumerate(LATERAL_PROFILES) if key == current)
+
+
 def bradley_menu_items() -> list:
   settings = bradley.load()
   items = [text_item(lambda: tr("Bradley's Menu"), lambda: tr("CX-30 tuning"))]
@@ -106,6 +125,15 @@ def bradley_menu_items() -> list:
                               icon="speed_limit.png")
   mode_holder["item"] = mode
   items.append(mode)
+
+  lat_holder = {}
+  lateral = multiple_button_item(lambda: tr("Lateral Tune"), lambda: tr(LATERAL_DESCRIPTION + RESTART_NOTE),
+                                 buttons=[lambda n=n: tr(n) for _, n in LATERAL_PROFILES],
+                                 selected_index=_current_lateral_profile(), button_width=230,
+                                 callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
+                                 icon="chffr_wheel.png")
+  lat_holder["item"] = lateral
+  items.append(lateral)
 
   for key, title, desc in TOGGLES:
     holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns

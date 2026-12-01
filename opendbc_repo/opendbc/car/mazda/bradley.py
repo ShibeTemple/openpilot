@@ -1,6 +1,7 @@
 """Bradley's menu: CX-30 (GEN2) settings layered over 27jwong's mazda-starpilot.
 
-ON = 27jwong's config, OFF = MoreTore's StarPilot-dev baseline (compared 2026-12-01).
+Steering profiles: 27jwong / MoreTore StarPilot-dev / mazda-frogpilot. Long tune ON = 27jwong, OFF = MoreTore (same in
+both MoreTore branches).
 
 Everything lives in this file so merges from 27jwong/openpilot mazda-starpilot touch it as little as
 possible. Hooks into his code are single lines tagged "Bradley's menu":
@@ -25,8 +26,10 @@ from opendbc.car.mazda.values import CAR
 
 # 2285/2179 wheel speed correction for his oversized tires
 TIRE_CORRECTION = "JwongTireCorrection"
-# steer delay, torque curve, torque tune and centerToFront
-LATERAL_TUNE = "JwongLateralTune"
+# steering profile: steer delay, torque curve, torque tune, centerToFront, steer at standstill
+LATERAL_PROFILE = "LateralProfile"
+JWONG, MORETORE, FROGPILOT = "27jwong", "moretore", "frogpilot"
+LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT)
 # gen2_longitudinal.py: PI gains, output shaping and standstill go-delay
 GEN2_LONG_TUNE = "JwongGen2LongTune"
 # MRCC drives longitudinal alone; openpilot steers only. Blended vs openpilot-only stays on BlendedACC.
@@ -37,20 +40,25 @@ MRCC_SNG = "MrccStopAndGo"
 
 DEFAULTS = {
   TIRE_CORRECTION: False,
-  LATERAL_TUNE: True,
+  LATERAL_PROFILE: JWONG,
   GEN2_LONG_TUNE: True,
   MRCC_ONLY: False,
   MRCC_SNG: False,
 }
-# names used before 2026-12-01
-LEGACY_KEYS = {"JwongSteerDelay": LATERAL_TUNE}
+# on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
+LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
 
-# MoreTore StarPilot-dev values for the CX-30, used when LATERAL_TUNE is off
-MORETORE_STEER_ACTUATOR_DELAY = 0.5
-MORETORE_TORQUE_CURVE = (4.68689, 0.79999, 0.18244, 0.0)  # MoreTore's formula has no offset term
-MORETORE_LAT_ACCEL_FACTOR = 1.45
-MORETORE_FRICTION = 0.238
-MORETORE_CENTER_TO_FRONT_RATIO = 0.38
+# CX-30 steering profiles. 27jwong's values are what interface.py already sets, so his profile changes nothing.
+# Both MoreTore branches use the same torque curve with no offset term (a, b, c, d=0).
+MORETORE_TORQUE_CURVE = (4.68689, 0.79999, 0.18244, 0.0)
+LATERAL_PROFILE_VALUES = {
+  # MoreTore StarPilot-dev (2026-09-13)
+  MORETORE: dict(steer_actuator_delay=0.5, torque_curve=MORETORE_TORQUE_CURVE, lat_accel_factor=1.45, friction=0.238,
+                 center_to_front_ratio=0.38, steer_at_standstill=True),
+  # MoreTore / ShibeTemple mazda-frogpilot (f0526a2): override.toml [1.45, 3.0, 0.33], steerAtStandstill unset
+  FROGPILOT: dict(steer_actuator_delay=0.335, torque_curve=MORETORE_TORQUE_CURVE, lat_accel_factor=1.45, friction=0.33,
+                  center_to_front_ratio=0.41, steer_at_standstill=False),
+}
 
 
 def settings_path() -> str:
@@ -64,18 +72,28 @@ def load() -> dict:
   try:
     with open(settings_path()) as f:
       stored = json.load(f)
+    for k in LEGACY_LATERAL_KEYS:
+      if k in stored and LATERAL_PROFILE not in stored:
+        settings[LATERAL_PROFILE] = JWONG if stored[k] else MORETORE
     for k, v in stored.items():
-      k = LEGACY_KEYS.get(k, k)
-      if k in DEFAULTS:
+      if k == LATERAL_PROFILE:
+        if v in LATERAL_PROFILES:
+          settings[k] = v
+      elif k in DEFAULTS:
         settings[k] = bool(v)
   except (OSError, ValueError, AttributeError):
     pass
   return settings
 
 
-def save(key: str, value: bool) -> None:
+def save(key: str, value) -> None:
   settings = load()
-  settings[key] = bool(value)
+  if key == LATERAL_PROFILE:
+    if value not in LATERAL_PROFILES:
+      raise ValueError(f"unknown lateral profile {value!r}")
+    settings[key] = value
+  else:
+    settings[key] = bool(value)
   path = settings_path()
   os.makedirs(os.path.dirname(path), exist_ok=True)
   tmp = path + ".tmp"
@@ -94,12 +112,14 @@ def apply_car_params(candidate, ret):
   if not settings[TIRE_CORRECTION]:
     ret.wheelSpeedFactor = 1.0
 
-  if not settings[LATERAL_TUNE]:
-    ret.steerActuatorDelay = MORETORE_STEER_ACTUATOR_DELAY
-    ret.centerToFront = ret.wheelbase * MORETORE_CENTER_TO_FRONT_RATIO
+  profile = LATERAL_PROFILE_VALUES.get(settings[LATERAL_PROFILE])
+  if profile is not None:
+    ret.steerActuatorDelay = profile["steer_actuator_delay"]
+    ret.centerToFront = ret.wheelbase * profile["center_to_front_ratio"]
+    ret.steerAtStandstill = profile["steer_at_standstill"]
     if ret.lateralTuning.which() == 'torque':
-      ret.lateralTuning.torque.latAccelFactor = MORETORE_LAT_ACCEL_FACTOR
-      ret.lateralTuning.torque.friction = MORETORE_FRICTION
+      ret.lateralTuning.torque.latAccelFactor = profile["lat_accel_factor"]
+      ret.lateralTuning.torque.friction = profile["friction"]
 
   if settings[MRCC_ONLY]:
     # stock MRCC owns gas and brake; openpilot keeps steering
@@ -111,8 +131,9 @@ def apply_car_params(candidate, ret):
 
 def apply_torque_curve(curves: dict) -> None:
   """Runs at interface import in every process: controlsd builds its torque map from this dict, not CarParams."""
-  if CAR.MAZDA_CX_30 in curves and not load()[LATERAL_TUNE]:
-    curves[CAR.MAZDA_CX_30] = MORETORE_TORQUE_CURVE
+  profile = LATERAL_PROFILE_VALUES.get(load()[LATERAL_PROFILE])
+  if CAR.MAZDA_CX_30 in curves and profile is not None:
+    curves[CAR.MAZDA_CX_30] = profile["torque_curve"]
 
 
 @cache
