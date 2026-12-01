@@ -483,9 +483,11 @@ class NativeSettingsPageTests(unittest.TestCase):
     row = item('Enable openpilot', action)
     with patch.object(gui_app, 'font', return_value=rl.Font()):
       personality = MultipleButtonAction(['Aggressive', 'Standard', 'Relaxed'], 255, selected_index=1, callback=Mock())
-    pane = self.panel([row, item('Driving Personality', personality)])
+    personality_row = item('Driving Personality', personality)
+    pane = self.panel([row, personality_row])
     pane.title = 'Toggles'
     pane.panel._toggles = {'OpenpilotEnabledToggle': row}
+    pane.panel._long_personality_setting = personality_row
     pane.panel.request_toggle, pane.panel.request_personality = Mock(return_value=False), Mock(return_value=False)
     self.click(pane, 2000)
     pane.panel.request_toggle.assert_called_once_with('OpenpilotEnabledToggle', True)
@@ -496,6 +498,27 @@ class NativeSettingsPageTests(unittest.TestCase):
     pane.panel.request_personality.assert_called_once_with(2)
     personality.callback.assert_not_called()
     self.assertEqual(personality.selected_button, 1)
+
+  def test_toggles_page_rows_added_by_other_code_use_their_own_callbacks(self):
+    # Bradley's menu adds a selector and toggles to the Toggles page; they must not be routed to the
+    # driving personality or the panel's param toggles.
+    toggle = ToggleAction(callback=Mock())
+    with patch.object(gui_app, 'font', return_value=rl.Font()):
+      selector = MultipleButtonAction(['27jwong', 'MoreTore', 'FrogPilot'], 230, selected_index=0, callback=Mock())
+      personality = MultipleButtonAction(['Aggressive', 'Standard', 'Relaxed'], 255, selected_index=1, callback=Mock())
+    pane = self.panel([item('Lateral Tune', selector), item('Tire Correction', toggle)])
+    pane.title = 'Toggles'
+    pane.panel._toggles = {}
+    pane.panel._long_personality_setting = item('Driving Personality', personality)
+    pane.panel.request_toggle, pane.panel.request_personality = Mock(), Mock()
+    self.click(pane, 2000, index=1)
+    toggle.toggle._callback.assert_called_once_with(True)
+    self.click(pane, 2000)
+    self.choose(pane, 'FrogPilot')
+    selector.callback.assert_called_once_with(2)
+    self.assertEqual(selector.selected_button, 2)
+    pane.panel.request_personality.assert_not_called()
+    pane.panel.request_toggle.assert_not_called()
 
   def test_toggles_saved_state_matches_display_after_changes(self):
     import tempfile
