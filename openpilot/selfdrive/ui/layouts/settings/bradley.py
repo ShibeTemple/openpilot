@@ -7,7 +7,12 @@ Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comp
 from opendbc.car.mazda import bradley
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.system.ui.widgets.list_view import multiple_button_item, text_item, toggle_item
+from openpilot.starpilot.ui.raylib import rl
+from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.list_view import (ITEM_TEXT_VALUE_COLOR, ListItem, TextAction, multiple_button_item,
+                                                   toggle_item)
 from openpilot.system.ui.lib.multilang import tr
 
 RESTART_NOTE = "<br><br>Applies on the next drive; changing it restarts openpilot if the car is on."
@@ -114,9 +119,151 @@ def _current_lateral_profile() -> int:
   return next(i for i, (key, _) in enumerate(LATERAL_PROFILES) if key == current)
 
 
+# ---- comparison table, opened by tapping the menu header -----------------------------------------------------------
+# Each page: title, column headers, column width fractions, rows, footer. A one-cell row is a section header.
+GUIDE_PAGES = (
+  ("Tunes: what each choice sets",
+   ("Setting", "27jwong", "MoreTore", "FrogPilot"), (0.31, 0.23, 0.23, 0.23),
+   (("Steering (Lateral Tune selector)",),
+    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s"),
+    ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182"),
+    ("Torque offset", "+0.023 (leans left)", "none", "none"),
+    ("Lat-accel factor", "1.1", "1.45", "1.45"),
+    ("Friction", "0.367", "0.238", "0.33"),
+    ("Center of mass from front", "41%", "38%", "41%"),
+    ("Steer while stopped", "yes", "yes", "no"),
+    ("Gas & brake (Longitudinal Tune: ON = 27jwong, OFF = MoreTore & FrogPilot)",),
+    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0"),
+    ("Integral gain ki", "1.0", "0.1", "0.1"),
+    ("Speed-error filter", "0.10 s", "none", "none"),
+    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none"),
+    ("Go-delay at a stop", "0.2 s", "none", "none"),
+    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5"),
+    ("Tires (Tire Speed Correction)",),
+    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000")),
+   "Tap for longitudinal control modes (1/2)"),
+  ("Longitudinal Control: who drives the pedals",
+   ("Mode", "While moving", "Stops & pulling away", "Experimental mode"), (0.16, 0.36, 0.28, 0.20),
+   (("Blended", "MRCC cruising; crossfades to comma below 6.5 mph, at 1 bar, in experimental, or with a close " +
+                "(under 0.9 s) or closing (under 12 s) lead", "comma", "hands control to comma"),
+    ("openpilot", "comma (camera) always", "comma", "yes"),
+    ("MRCC", "MRCC (radar) always", "MRCC: after ~3 s press Resume or tap gas", "no effect"),
+    ("MRCC S&G", "MRCC (radar) always", "comma holds up to 6 s, releases when the lead moves", "only stops and launches"),
+    ("FrogPilot replica: Lateral FrogPilot + MRCC S&G + Longitudinal Tune OFF + Tire OFF",),
+    ("Every mode", "MRCC's command is relayed by the comma, so a comma fault still interrupts MRCC", "", "")),
+   "Tap to close (2/2)"),
+)
+
+GUIDE_BG = rl.Color(0, 0, 0, 245)
+GUIDE_GRID = rl.Color(70, 70, 70, 255)
+GUIDE_HEADER_BG = rl.Color(45, 45, 45, 255)
+GUIDE_SECTION_BG = rl.Color(30, 40, 60, 255)
+GUIDE_DIM = rl.Color(150, 150, 150, 255)
+
+
+def _wrap(font, text: str, size: int, width: float) -> list[str]:
+  lines, line = [], ""
+  for word in text.split():
+    candidate = f"{line} {word}" if line else word
+    if line and measure_text_cached(font, candidate, size).x > width:
+      lines.append(line)
+      line = word
+    else:
+      line = candidate
+  return lines + [line] if line else (lines or [""])
+
+
+class BradleyGuide(Widget):
+  """Full-screen comparison tables. Tap to page through; tapping the last page closes it."""
+  TITLE_SIZE = 52
+  TEXT_SIZES = (34, 32, 30, 28, 26, 24, 22)  # largest that fits the screen is used
+
+  def __init__(self):
+    super().__init__()
+    self._page = 0
+    self._regular = gui_app.font(FontWeight.NORMAL)
+    self._bold = gui_app.font(FontWeight.BOLD)
+    self._layout_cache: dict = {}
+
+  def show_event(self):
+    super().show_event()
+    self._page = 0
+
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
+    self._page += 1
+    if self._page >= len(GUIDE_PAGES):
+      gui_app.pop_widget()
+
+  def _text(self, text: str, x: float, y: float, size: int, bold: bool = False, color=rl.WHITE) -> None:
+    rl.draw_text_ex(self._bold if bold else self._regular, text, rl.Vector2(x, y), size, 0, color)
+
+  def _table_layout(self, page: int, width: float, height: float):
+    """Wrap every cell at the largest text size whose table fits between the title and the footer."""
+    key = (page, width, height)
+    if key not in self._layout_cache:
+      _, headers, fractions, rows, _ = GUIDE_PAGES[page]
+      widths = [width * f for f in fractions]
+      table = [("header", headers)] + [("section" if len(r) == 1 else "row", r) for r in rows]
+      for size in self.TEXT_SIZES:
+        pad, line_h = max(6, size // 3), size + 6
+        laid_out = []
+        for kind, cells in table:
+          if kind == "section":
+            laid_out.append((kind, [[tr(cells[0])]], [True], line_h + 2 * pad))
+            continue
+          bold = [kind == "header" or i == 0 for i in range(len(cells))]
+          wrapped = [_wrap(self._bold if bold[i] else self._regular, tr(c), size, w - 2 * pad)
+                     for i, (c, w) in enumerate(zip(cells, widths, strict=True))]
+          laid_out.append((kind, wrapped, bold, max(len(lines) for lines in wrapped) * line_h + 2 * pad))
+        if sum(row[3] for row in laid_out) <= height or size == self.TEXT_SIZES[-1]:
+          break
+      self._layout_cache[key] = (size, pad, line_h, widths, laid_out)
+    return self._layout_cache[key]
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    page = min(self._page, len(GUIDE_PAGES) - 1)
+    title, _, _, _, footer = GUIDE_PAGES[page]
+    rl.draw_rectangle_rec(rect, GUIDE_BG)
+    margin, top = 50, 24
+    self._text(tr(title), rect.x + margin, rect.y + top, self.TITLE_SIZE, bold=True)
+    table_top = rect.y + top + self.TITLE_SIZE + 20
+    footer_size = measure_text_cached(self._regular, tr(footer), 30)
+    footer_y = rect.y + rect.height - 20 - footer_size.y
+    table_w = rect.width - 2 * margin
+    size, pad, line_h, widths, laid_out = self._table_layout(page, table_w, footer_y - 10 - table_top)
+    xs = [rect.x + margin + sum(widths[:i]) for i in range(len(widths))]
+
+    y = table_top
+    for kind, wrapped, bold, h in laid_out:
+      if kind != "row":
+        rl.draw_rectangle_rec(rl.Rectangle(xs[0], y, table_w, h), GUIDE_SECTION_BG if kind == "section" else GUIDE_HEADER_BG)
+      for i, lines in enumerate(wrapped):
+        for j, line in enumerate(lines):
+          self._text(line, xs[i] + pad, y + pad + j * line_h, size, bold=bold[i])
+        if i > 0:
+          rl.draw_line_ex(rl.Vector2(xs[i], y), rl.Vector2(xs[i], y + h), 2, GUIDE_GRID)
+      rl.draw_line_ex(rl.Vector2(xs[0], y + h), rl.Vector2(xs[0] + table_w, y + h), 2, GUIDE_GRID)
+      y += h
+
+    self._text(tr(footer), rect.x + rect.width - margin - footer_size.x, footer_y, 30, color=GUIDE_DIM)
+
+
+class _GuideHeader(ListItem):
+  """Menu header row: tapping it opens the comparison tables instead of toggling a description."""
+
+  def __init__(self):
+    super().__init__(title=lambda: tr("Bradley's Menu"),
+                     action_item=TextAction(lambda: tr("Tap for comparison table"), color=ITEM_TEXT_VALUE_COLOR))
+    self._guide = BradleyGuide()
+
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
+    if self.is_visible:
+      gui_app.push_widget(self._guide)
+
+
 def bradley_menu_items() -> list:
   settings = bradley.load()
-  items = [text_item(lambda: tr("Bradley's Menu"), lambda: tr("CX-30 tuning"))]
+  items = [_GuideHeader()]
 
   mode_holder = {}
   mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),
