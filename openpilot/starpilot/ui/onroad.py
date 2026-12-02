@@ -470,6 +470,8 @@ class OnroadView:
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, 30, rl.BLACK)
     rl.draw_rectangle_rounded_lines_ex(content, 0.12, 10, 30, edge)
+    from openpilot.selfdrive.ui.layouts.settings.bradley import render_long_owner_bar  # Bradley's menu
+    render_long_owner_bar(state, content, int(frame.width), int(height))  # Bradley's menu: openpilot vs MRCC pedals
     render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), content, int(height))
     self._preview_badge(state)
 

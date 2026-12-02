@@ -9,6 +9,8 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   - opendbc/car/mazda/interface.py, end of the module:   apply_torque_curve(NON_LINEAR_TORQUE_PARAMS)
   - opendbc/car/mazda/carcontroller.py, before the ACC send block: stock ACCEL_CMD in MRCC + stop-and-go mode
   - opendbc/car/mazda/carcontroller.py, before create_acc_cmd: stock HOLD/RESUME in MRCC mode
+  - opendbc/car/mazda/carcontroller.py, after the MRCC + S&G hook: who has the pedals, for the onroad bar
+  - starpilot/ui/onroad.py, after the large status edge:  the pedal-owner bar along the bottom edge
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
 If a merge drops a hook, the matching setting silently stops working, so re-check them after merging.
@@ -19,6 +21,8 @@ interface is built, so a change takes effect on the next onroad start.
 """
 import json
 import os
+import tempfile
+import time
 from functools import cache
 
 from opendbc.car.mazda.gen2_longitudinal import policy_for as _jwong_gen2_policy_for
@@ -37,6 +41,8 @@ MRCC_ONLY = "MrccOnly"
 # MRCC's acceleration request goes to the car unmodified, but openpilot longitudinal stays registered so the
 # comma's standstill hold / pull-away logic still runs (MoreTore mazda-frogpilot's behaviour with alpha long off)
 MRCC_SNG = "MrccStopAndGo"
+# onroad display additions (the pedal-owner bar); OFF draws exactly what StarPilot draws
+BRADLEY_DISPLAY = "BradleyDisplay"
 
 DEFAULTS = {
   TIRE_CORRECTION: False,
@@ -44,6 +50,7 @@ DEFAULTS = {
   GEN2_LONG_TUNE: True,
   MRCC_ONLY: False,
   MRCC_SNG: False,
+  BRADLEY_DISPLAY: False,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
@@ -156,3 +163,59 @@ def gen2_long_policy_for(cp):
   if cp.carFingerprint == CAR.MAZDA_CX_30 and not load()[GEN2_LONG_TUNE]:
     return None
   return _jwong_gen2_policy_for(cp)
+
+
+# ---- pedal owner, for the onroad bar -----------------------------------------------------------------------------
+# card writes openpilot's share of the pedals (0 = MRCC, 1 = openpilot) to a RAM file; the UI colours the bottom of the
+# status edge from it. Display only: nothing here may raise into the control loop, and nothing reads it back for control.
+OWNER_PATH = os.path.join("/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir(), "bradley_long_owner")
+OWNER_HEARTBEAT_S = 1.0  # rewritten at least this often, so a dead card process reads as stale
+OWNER_STALE_S = 2.0
+_owner_last = {"value": "", "t": 0.0}
+
+
+def openpilot_long_share(cp, cs, cc, blend_coeff: float, blended: bool):
+  """openpilot's share of the gas/brake command: 0 = MRCC, 1 = openpilot, None = nobody (cruise off)."""
+  if not cc.longActive:
+    return 0.0 if cs.acc["ACC_ENABLED"] else None  # stock passthrough: MRCC mode, or engaged without openpilot long
+  if _mrcc_sng_enabled():
+    return 1.0 if cs.out.standstill else 0.0  # MRCC drives; the comma owns only the hold and release at a stop
+  if blended:
+    return min(max(float(blend_coeff), 0.0), 1.0)
+  return 1.0
+
+
+@cache
+def _display_enabled_at_start() -> bool:
+  # read once per process like the MRCC S&G mode: changing the toggle restarts openpilot
+  return load()[BRADLEY_DISPLAY]
+
+
+def report_long_owner(cp, cs, cc, blend_coeff: float, blended: bool) -> None:
+  try:
+    if cp.carFingerprint != CAR.MAZDA_CX_30 or not _display_enabled_at_start():
+      return
+    share = openpilot_long_share(cp, cs, cc, blend_coeff, blended)
+    value = "none" if share is None else f"{round(share * 10) / 10:.1f}"  # 0.1 steps: a crossfade is ~10 writes
+    now = time.monotonic()
+    if value == _owner_last["value"] and now - _owner_last["t"] < OWNER_HEARTBEAT_S:
+      return
+    tmp = OWNER_PATH + ".tmp"
+    with open(tmp, "w") as f:
+      f.write(f"{now:.3f} {value}")
+    os.replace(tmp, OWNER_PATH)
+    _owner_last["value"], _owner_last["t"] = value, now
+  except Exception:  # display only: never let this reach the control loop
+    pass
+
+
+def read_long_owner():
+  """openpilot's share of the pedals as last reported by card, or None when cruise is off or the report is stale."""
+  try:
+    with open(OWNER_PATH) as f:
+      stamp, value = f.read().split()
+    if time.monotonic() - float(stamp) > OWNER_STALE_S or value == "none":
+      return None
+    return min(max(float(value), 0.0), 1.0)
+  except (OSError, ValueError):
+    return None

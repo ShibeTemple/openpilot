@@ -230,6 +230,8 @@ class CarController(CarControllerBase):
 
       from opendbc.car.mazda.bradley import mrcc_accel_command  # Bradley's menu
       sent_accel = mrcc_accel_command(self.CP, CS, sent_accel)  # Bradley's menu: MRCC + comma stop-and-go
+      from opendbc.car.mazda.bradley import report_long_owner  # Bradley's menu
+      report_long_owner(self.CP, CS, CC, self.blend_coeff, blended_acc)  # Bradley's menu: pedal owner for the onroad bar
       resume = False
       hold = False
       if Timer.interval(2): # send ACC command at 50hz

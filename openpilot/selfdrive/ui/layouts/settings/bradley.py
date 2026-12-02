@@ -2,8 +2,11 @@
 
 StarPilot's settings rail is a fixed, pixel-positioned list that is already full on a comma 3, so the menu is a
 section at the top of the Toggles page. The single hook is in starpilot/ui/runtime_app.py (search "Bradley's menu").
+The pedal-owner bar at the bottom of the onroad status edge is drawn from starpilot/ui/onroad.py (same tag).
 Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comparisons are ON/OFF lists.
 """
+import time
+
 from opendbc.car.mazda import bradley
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -37,6 +40,14 @@ TOGGLES = (
    "<li><b>Actuator delay, stop accel, start speed:</b> same either way (0.35 s, −0.5 m/s², 0.2 m/s)</li></ul>" +
    "No effect in MRCC mode. In MRCC S&G mode only the go-delay matters (it times when the comma releases a stop)."),
 )
+
+DISPLAY_TOGGLE = (
+  bradley.BRADLEY_DISPLAY,
+  "Bradley's Display",
+  "Onroad additions on top of StarPilot's screen. <b>OFF</b> = StarPilot's display, unchanged." +
+  "<ul><li><b>Pedal-owner bar:</b> the bottom of the status border shows who has gas and brake: " +
+  "<b>white</b> = openpilot, <b>blue</b> = stock MRCC, in between while Blended mode crossfades. " +
+  "In MRCC S&G it turns white only while the comma holds the car at a stop. Hidden while cruise is off.</li></ul>")
 
 LATERAL_PROFILES = ((bradley.JWONG, "27jwong"), (bradley.MORETORE, "MoreTore"), (bradley.FROGPILOT, "FrogPilot"))
 LATERAL_DESCRIPTION = (
@@ -282,7 +293,7 @@ def bradley_menu_items() -> list:
   lat_holder["item"] = lateral
   items.append(lateral)
 
-  for key, title, desc in TOGGLES:
+  for key, title, desc in TOGGLES + (DISPLAY_TOGGLE,):
     holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
     item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d) + tr(RESTART_NOTE), settings[key],
                        callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state), icon="chffr_wheel.png")
@@ -294,3 +305,49 @@ def bradley_menu_items() -> list:
 def add_bradley_menu(items: list) -> None:
   """Insert the menu at the top of a settings scroller's item list."""
   items[0:0] = bradley_menu_items()
+
+
+# ---- pedal-owner bar along the bottom of the onroad status edge ----------------------------------------------------
+# Who has gas and brake: openpilot vs stock MRCC. Blends between the two colours during Blended mode's crossfade.
+# Chosen to stay clear of StarPilot's own edge colours (green engaged, teal AOL, orange experimental, red traffic,
+# pink long-only, yellow manual chill, purple switchback) and the amber/red blinker and blindspot halves.
+OWNER_OPENPILOT_COLOR = rl.Color(255, 255, 255, 255)  # white: openpilot (camera) has the pedals
+OWNER_MRCC_COLOR = rl.Color(40, 110, 255, 255)  # blue: stock Mazda radar cruise has the pedals
+OWNER_BAR_HEIGHT = 30  # the status edge is 30 px wide; the band also covers its inner side
+_owner_cache = {"t": -1.0, "share": None, "settings_t": -1.0, "enabled": False}
+
+
+def _owner_share():
+  now = time.monotonic()
+  if now - _owner_cache["settings_t"] >= 1.0:  # the toggle, re-read once a second so OFF clears without a restart
+    _owner_cache["enabled"], _owner_cache["settings_t"] = bradley.load()[bradley.BRADLEY_DISPLAY], now
+  if not _owner_cache["enabled"]:
+    return None
+  if now - _owner_cache["t"] >= 0.1:  # the UI draws at 20-60 fps; read the file at most 10x a second
+    _owner_cache["share"], _owner_cache["t"] = bradley.read_long_owner(), now
+  return _owner_cache["share"]
+
+
+def owner_color(share: float) -> rl.Color:
+  def mix(a: int, b: int) -> int:
+    return int(round(a + (b - a) * share))
+  m, o = OWNER_MRCC_COLOR, OWNER_OPENPILOT_COLOR
+  return rl.Color(mix(m.r, o.r), mix(m.g, o.g), mix(m.b, o.b), 255)
+
+
+def render_long_owner_bar(state, content: rl.Rectangle, frame_width: int, frame_height: int) -> None:
+  """Recolour the bottom of the large status edge by pedal owner. Nothing is drawn with Bradley's Display off
+  or while cruise is off."""
+  from openpilot.starpilot.ui import clip
+  from openpilot.starpilot.ui.onroad_state import AlertSize
+  if state.alert.size == AlertSize.FULL or state.alert.critical:
+    return
+  share = _owner_share()
+  if share is None:
+    return
+  top = int(content.y + content.height - OWNER_BAR_HEIGHT)
+  clip.begin_scissor_mode(0, top, frame_width, frame_height - top)
+  try:
+    rl.draw_rectangle_rounded_lines_ex(content, 0.12, 10, 30, owner_color(share))
+  finally:
+    clip.end_scissor_mode()
