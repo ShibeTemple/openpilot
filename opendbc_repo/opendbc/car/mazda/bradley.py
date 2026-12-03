@@ -1,6 +1,6 @@
 """Bradley's menu: CX-30 (GEN2) settings layered over 27jwong's mazda-starpilot.
 
-Steering profiles: 27jwong / MoreTore StarPilot-dev / mazda-frogpilot. Long tune ON = 27jwong, OFF = MoreTore (same in
+Steering profiles: 27jwong / MoreTore StarPilot-dev / mazda-frogpilot / Advanced FrogPilot / Claude. Long tune ON = 27jwong, OFF = MoreTore (same in
 both MoreTore branches).
 
 Everything lives in this file so merges from 27jwong/openpilot mazda-starpilot touch it as little as
@@ -16,6 +16,8 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   - selfdrive/controls/controlsd.py, after the desired curvature is final: FrogPilot's plain curvature path
   - selfdrive/modeld/modeld.py, lat delay / action time / action smoothing: FrogPilot's model action
   - selfdrive/locationd/lagd.py, learner speed and published delay: FrogPilot's delay rule
+  Claude (claude_active): selfdrive/controls/lib/latcontrol_torque.py, __init__ and the friction line
+  Learned values per profile (starpilot/lateral/bradley_learned.py): selfdrive/car/card.py, before CarParams is written
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
 If a merge drops a hook, the matching setting silently stops working, so re-check them after merging.
@@ -40,7 +42,10 @@ LATERAL_PROFILE = "LateralProfile"
 JWONG, MORETORE, FROGPILOT = "27jwong", "moretore", "frogpilot"
 # FrogPilot's car values plus FrogPilot's steering pipeline (starpilot/lateral/bradley_frogpilot.py)
 ADVANCED_FROGPILOT = "advanced_frogpilot"
-LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT)
+# fitted from Bradley's own drives (2026-12-03 logs): StarPilot's controller with a calmer friction term
+# (starpilot/lateral/bradley_claude.py)
+CLAUDE = "claude"
+LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE)
 # gen2_longitudinal.py: PI gains, output shaping and standstill go-delay
 GEN2_LONG_TUNE = "JwongGen2LongTune"
 # MRCC drives longitudinal alone; openpilot steers only. Blended vs openpilot-only stays on BlendedACC.
@@ -74,6 +79,25 @@ LATERAL_PROFILE_VALUES = {
                   center_to_front_ratio=0.41, steer_at_standstill=False),
 }
 LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
+# Claude, from 11 engaged highway segments (MoreTore and FrogPilot, 10-34 m/s):
+#  - steer delay: the car's yaw (comma gyro) follows the request by 0.55 s (median; 0.3-0.87 s), but MoreTore had
+#    learned only 0.32 s, so the model planned for a car that answers sooner than it does: late into curves, then a
+#    catch-up and a sharp correction. 0.35 + 0.2 = 0.55 s; lagd keeps learning from there, per speed bin.
+#  - friction: torqued settled at 0.19 on MoreTore's 0.238; 0.20 starts there.
+#  - steer ratio: paramsd learned 18.5 on every drive (stock 15.5), so a fresh start begins there.
+#  - center of mass 40% of the wheelbase (the CX-30's ~60/40 weight split), between MoreTore's 38% and 41%.
+#  The friction threshold and friction-input filter live in starpilot/lateral/bradley_claude.py.
+LATERAL_PROFILE_VALUES[CLAUDE] = dict(steer_actuator_delay=0.35, torque_curve=MORETORE_TORQUE_CURVE, lat_accel_factor=1.45,
+                                      friction=0.20, center_to_front_ratio=0.40, steer_at_standstill=True, steer_ratio=18.5)
+# 27jwong's values are interface.py's own (his profile changes nothing); listed for the learned-vs-baseline view
+JWONG_BASELINE = dict(steer_actuator_delay=0.25, lat_accel_factor=1.1, friction=0.367, steer_ratio=15.5)
+
+
+def profile_baseline(profile: str) -> dict:
+  """Offline values a profile starts from: steer delay (before lagd's +0.2), lat-accel factor, friction, steer ratio."""
+  values = LATERAL_PROFILE_VALUES.get(profile, JWONG_BASELINE)
+  return {"steer_actuator_delay": values["steer_actuator_delay"], "lat_accel_factor": values["lat_accel_factor"],
+          "friction": values["friction"], "steer_ratio": values.get("steer_ratio", JWONG_BASELINE["steer_ratio"])}
 
 
 def settings_path() -> str:
@@ -132,6 +156,8 @@ def apply_car_params(candidate, ret):
     ret.steerActuatorDelay = profile["steer_actuator_delay"]
     ret.centerToFront = ret.wheelbase * profile["center_to_front_ratio"]
     ret.steerAtStandstill = profile["steer_at_standstill"]
+    if "steer_ratio" in profile:
+      ret.steerRatio = profile["steer_ratio"]
     if ret.lateralTuning.which() == 'torque':
       ret.lateralTuning.torque.latAccelFactor = profile["lat_accel_factor"]
       ret.lateralTuning.torque.friction = profile["friction"]
@@ -160,6 +186,16 @@ def _advanced_frogpilot_selected() -> bool:
 def advanced_frogpilot_active(cp) -> bool:
   """Advanced FrogPilot: modeld, lagd, controlsd and the torque controller run mazda-frogpilot's lateral pipeline."""
   return cp.carFingerprint == CAR.MAZDA_CX_30 and _advanced_frogpilot_selected()
+
+
+@cache
+def _claude_selected() -> bool:
+  return load()[LATERAL_PROFILE] == CLAUDE
+
+
+def claude_active(cp) -> bool:
+  """Claude profile: StarPilot's torque controller with bradley_claude's friction term."""
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and _claude_selected()
 
 
 @cache

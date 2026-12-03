@@ -8,14 +8,16 @@ Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comp
 import time
 
 from opendbc.car.mazda import bradley
+from openpilot.starpilot.lateral import bradley_learned
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import (ITEM_TEXT_VALUE_COLOR, ListItem, TextAction, multiple_button_item,
-                                                   toggle_item)
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.list_view import (ITEM_TEXT_VALUE_COLOR, ListItem, TextAction, button_item,
+                                                   multiple_button_item, toggle_item)
 from openpilot.system.ui.lib.multilang import tr
 
 RESTART_NOTE = "<br><br>Applies on the next drive; changing it restarts openpilot if the car is on."
@@ -50,22 +52,42 @@ DISPLAY_TOGGLE = (
   "In MRCC S&G it turns white only while the comma holds the car at a stop. Hidden while cruise is off.</li></ul>")
 
 LATERAL_PROFILES = ((bradley.JWONG, "27jwong"), (bradley.MORETORE, "MoreTore"), (bradley.FROGPILOT, "FrogPilot"),
-                    (bradley.ADVANCED_FROGPILOT, "Adv. FP"))
+                    (bradley.ADVANCED_FROGPILOT, "Adv. FP"), (bradley.CLAUDE, "Claude"))
+PROFILE_NAMES = dict(LATERAL_PROFILES)
 LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
   "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
-  "mazda-frogpilot's values <i>and</i> its steering code." +
-  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot and Adv. FP 0.335 s (openpilot adds 0.2 s to each)</li>" +
+  "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = fitted to your own drives." +
+  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot and Adv. FP 0.335 s · Claude 0.35 s " +
+  "(openpilot adds 0.2 s to each)</li>" +
   "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
   "4.687, 0.800, 0.182, none</li>" +
   "<li><b>Lat-accel factor:</b> 27jwong 1.1 · the others 1.45</li>" +
-  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot and Adv. FP 0.33</li>" +
-  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot and Adv. FP 41% of wheelbase</li>" +
-  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot and Adv. FP no</li></ul>" +
-  "Steering limits are the same in all four. The first three use StarPilot's steering controller. " +
+  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot and Adv. FP 0.33 · Claude 0.20</li>" +
+  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot and Adv. FP 41% · Claude 40% " +
+  "of wheelbase</li>" +
+  "<li><b>Starting steer ratio:</b> Claude 18.5 (what your car learned) · the others 15.5</li>" +
+  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot and Adv. FP no · Claude yes</li></ul>" +
+  "Steering limits are the same in all five. All but Adv. FP use StarPilot's steering controller. " +
   "<b>Adv. FP</b> runs mazda-frogpilot's: its torque controller (kp 1.0, ki 0.3), its model curvature timing and " +
   "0.1 s smoothing, one learned delay for all speeds (no speed bins), and the model's curve with no StarPilot " +
-  "lane-change smoothing, turn assist or lane centering. StarPilot's gas and brake modes are unchanged.")
+  "lane-change smoothing, turn assist or lane centering. <b>Claude</b> uses StarPilot's controller with a calmer " +
+  "friction term (threshold 0.3 and a 0.05 s filter on its input), against the small quick corrections." +
+  "<br><br>Each tune keeps its own learned delay, torque and steer ratio: switching back restores them. " +
+  "StarPilot's gas and brake modes are unchanged.")
+
+LEARNED_DESCRIPTION = (
+  "What the selected tune has learned while you drive, next to the values it starts from. Tap VIEW for bars " +
+  "(baseline in the middle, ±50% at the ends) and the delay learned at each speed; tap again for the other tunes." +
+  "<ul><li><b>Steer delay:</b> how long the car takes to answer a steering request (lagd)</li>" +
+  "<li><b>Friction, lat-accel factor:</b> the torque model (torqued)</li>" +
+  "<li><b>Steer ratio:</b> steering wheel to road wheel (paramsd)</li></ul>" +
+  "Each tune keeps its own copy. Switching tunes files the current values under the tune you drove and loads the " +
+  "other tune's copy when the car next starts, so coming back to a tune picks up where it left off.")
+RESET_DESCRIPTION = (
+  "Forget what the <b>selected</b> tune has learned about steer delay and torque, so it starts again from its " +
+  "baseline. Steer ratio and alignment are kept (they describe the car). Other tunes keep theirs. " +
+  "If the car is on, openpilot restarts to apply it.")
 
 LONG_MODES = ("Blended", "openpilot", "MRCC", "MRCC S&G")
 LONG_MODE_DESCRIPTION = (
@@ -138,26 +160,29 @@ def _current_lateral_profile() -> int:
 # Each page: title, column headers, column width fractions, rows, footer. A one-cell row is a section header.
 GUIDE_PAGES = (
   ("Tunes: what each choice sets",
-   ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP"), (0.28, 0.18, 0.18, 0.18, 0.18),
+   ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP", "Claude"), (0.24, 0.16, 0.15, 0.15, 0.15, 0.15),
    (("Steering (Lateral Tune selector)",),
-    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s"),
-    ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182"),
-    ("Torque offset", "+0.023 (leans left)", "none", "none", "none"),
-    ("Lat-accel factor", "1.1", "1.45", "1.45", "1.45"),
-    ("Friction", "0.367", "0.238", "0.33", "0.33"),
-    ("Center of mass from front", "41%", "38%", "41%", "41%"),
-    ("Steer while stopped", "yes", "yes", "no", "no"),
-    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot"),
-    ("Learned delay", "by speed", "by speed", "by speed", "one value"),
+    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s", "0.35 s"),
+    ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182",
+     "4.687, 0.800, 0.182"),
+    ("Torque offset", "+0.023 (leans left)", "none", "none", "none", "none"),
+    ("Lat-accel factor", "1.1", "1.45", "1.45", "1.45", "1.45"),
+    ("Friction", "0.367", "0.238", "0.33", "0.33", "0.20"),
+    ("Friction threshold / input filter", "0.2 / none", "0.2 / none", "0.2 / none", "0.3 / none", "0.3 / 0.05 s"),
+    ("Center of mass from front", "41%", "38%", "41%", "41%", "40%"),
+    ("Starting steer ratio", "15.5", "15.5", "15.5", "15.5", "18.5"),
+    ("Steer while stopped", "yes", "yes", "no", "no", "yes"),
+    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot", "StarPilot"),
+    ("Learned delay", "by speed", "by speed", "by speed", "one value", "by speed"),
     ("Gas & brake (Longitudinal Tune: ON = 27jwong, OFF = MoreTore & FrogPilot)",),
-    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0"),
-    ("Integral gain ki", "1.0", "0.1", "0.1", "0.1"),
-    ("Speed-error filter", "0.10 s", "none", "none", "none"),
-    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none", "none"),
-    ("Go-delay at a stop", "0.2 s", "none", "none", "none"),
-    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5"),
+    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0", "0"),
+    ("Integral gain ki", "1.0", "0.1", "0.1", "0.1", "0.1"),
+    ("Speed-error filter", "0.10 s", "none", "none", "none", "none"),
+    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none", "none", "none"),
+    ("Go-delay at a stop", "0.2 s", "none", "none", "none", "none"),
+    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5"),
     ("Tires (Tire Speed Correction)",),
-    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000", "x1.000")),
+    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000", "x1.000", "x1.000")),
    "Tap for longitudinal control modes (1/2)"),
   ("Longitudinal Control: who drives the pedals",
    ("Mode", "While moving", "Stops & pulling away", "Experimental mode"), (0.16, 0.36, 0.28, 0.20),
@@ -265,6 +290,187 @@ class BradleyGuide(Widget):
     self._text(tr(footer), rect.x + rect.width - margin - footer_size.x, footer_y, 30, color=GUIDE_DIM)
 
 
+# ---- learned values vs the profile's baseline, opened from the "Learned Tune" row ---------------------------------
+LEARNED_GOOD = rl.Color(70, 190, 110, 255)  # within 10% of baseline
+LEARNED_WARN = rl.Color(235, 190, 60, 255)  # 10-25%
+LEARNED_FAR = rl.Color(235, 90, 70, 255)  # more than 25%
+LEARNED_NONE = rl.Color(110, 110, 110, 255)
+LEARNED_TRACK = rl.Color(55, 55, 55, 255)
+LEARNED_SPAN = 0.5  # the bars span baseline -50% .. +50%
+_summary_cache = {"t": -10.0, "profile": None, "text": ""}
+
+
+def _summary(profile: str) -> dict:
+  return bradley_learned.summarize(bradley_learned.profile_values(Params(), profile), profile)
+
+
+def learned_row_value() -> str:
+  """Short text for the Learned Tune row, refreshed every 5 s (it parses three Params caches)."""
+  profile = bradley.load()[bradley.LATERAL_PROFILE]
+  now = time.monotonic()
+  if profile != _summary_cache["profile"] or now - _summary_cache["t"] > 5.0:
+    try:
+      text = bradley_learned.short_summary(_summary(profile))
+    except Exception:
+      cloudlog.exception("bradley menu: learned summary failed")
+      text = "unavailable"
+    _summary_cache.update(t=now, profile=profile, text=text)
+  return _summary_cache["text"]
+
+
+def deviation_color(fraction: float | None) -> rl.Color:
+  if fraction is None:
+    return LEARNED_NONE
+  return LEARNED_GOOD if abs(fraction) < 0.10 else LEARNED_WARN if abs(fraction) < 0.25 else LEARNED_FAR
+
+
+def learned_rows(s: dict) -> list:
+  """(label, learned text, baseline text, deviation fraction or None, note) for each learned value."""
+  def frac(value, base):
+    return None if value is None or not base else value / base - 1
+
+  delay_note = ("learned" if s["delay_estimated"] else "not learned yet (needs steady highway above 50 mph)") \
+    if s["delay"] is not None else "nothing stored yet"
+  torque_note = ("learned" if s["torque_valid"] else "still collecting") if s["friction"] is not None else "nothing stored yet"
+  delay = s["delay"] if s["delay_estimated"] else None
+  return [
+    ("Steer delay", f"{s['delay']:.2f} s" if s["delay"] is not None else "-", f"{s['delay_base']:.2f} s",
+     frac(delay, s["delay_base"]), delay_note),
+    ("Friction", f"{s['friction']:.3f}" if s["friction"] is not None else "-", f"{s['friction_base']:.3f}",
+     frac(s["friction"] if s["torque_valid"] else None, s["friction_base"]), torque_note),
+    ("Lat-accel factor", f"{s['laf']:.2f}" if s["laf"] is not None else "-", f"{s['laf_base']:.2f}",
+     frac(s["laf"] if s["torque_valid"] else None, s["laf_base"]), torque_note),
+    ("Steer ratio", f"{s['steer_ratio']:.1f}" if s["steer_ratio"] is not None else "-", f"{s['steer_ratio_base']:.1f}",
+     frac(s["steer_ratio"], s["steer_ratio_base"]), "car geometry; also kept for a new profile"),
+  ]
+
+
+class LearnedTuneView(Widget):
+  """Full screen: each learned value as a marker on a bar centred on the profile's baseline, plus the delay learned
+  in each speed bin. Tap to page through the profiles (selected first); tapping the last one closes it."""
+
+  def __init__(self):
+    super().__init__()
+    self._regular = gui_app.font(FontWeight.NORMAL)
+    self._bold = gui_app.font(FontWeight.BOLD)
+    self._pages: list[dict] = []
+    self._page = 0
+
+  def show_event(self):
+    super().show_event()
+    current = bradley.load()[bradley.LATERAL_PROFILE]
+    order = [current] + [p for p, _ in LATERAL_PROFILES if p != current]
+    self._pages = []
+    for profile in order:
+      try:
+        self._pages.append(_summary(profile))
+      except Exception:
+        cloudlog.exception("bradley menu: learned summary failed for %s", profile)
+    self._page = 0
+
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
+    self._page += 1
+    if self._page >= len(self._pages):
+      gui_app.pop_widget()
+
+  def _text(self, text, x, y, size, bold=False, color=rl.WHITE):
+    rl.draw_text_ex(self._bold if bold else self._regular, text, rl.Vector2(x, y), size, 0, color)
+
+  def _bar(self, x, y, w, h, fraction):
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.5, 8, LEARNED_TRACK)
+    cx = x + w / 2
+    for f in (-0.25, -0.10, 0.10, 0.25):
+      tx = cx + f / LEARNED_SPAN * w / 2
+      rl.draw_line_ex(rl.Vector2(tx, y + 4), rl.Vector2(tx, y + h - 4), 2, GUIDE_GRID)
+    rl.draw_line_ex(rl.Vector2(cx, y - 8), rl.Vector2(cx, y + h + 8), 4, rl.WHITE)  # baseline
+    if fraction is None:
+      return
+    clipped = max(-LEARNED_SPAN, min(LEARNED_SPAN, fraction))
+    mx = cx + clipped / LEARNED_SPAN * w / 2
+    color = deviation_color(fraction)
+    rl.draw_rectangle_rec(rl.Rectangle(min(cx, mx), y + h * 0.3, abs(mx - cx), h * 0.4), color)
+    rl.draw_circle(int(mx), int(y + h / 2), h * 0.55, color)
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    rl.draw_rectangle_rec(rect, GUIDE_BG)
+    if not self._pages:
+      self._text(tr("No learned values to show"), rect.x + 50, rect.y + 50, 50, bold=True)
+      return
+    s = self._pages[min(self._page, len(self._pages) - 1)]
+    margin = 50
+    name = PROFILE_NAMES.get(s["profile"], s["profile"])
+    selected = self._page == 0
+    title = f"Learned vs baseline: {name}" + (" (selected)" if selected else "")
+    self._text(tr(title), rect.x + margin, rect.y + 24, 52, bold=True)
+    status = "Reset requested: clears when the car next starts" if s["reset_pending"] else \
+      ("" if s["stored"] or selected else "Not driven with this tune yet: it starts from its baseline")
+    if status:
+      self._text(tr(status), rect.x + margin, rect.y + 86, 30, color=LEARNED_WARN)
+
+    label_w, value_w = 330, 360
+    bar_x = rect.x + margin + label_w + value_w
+    bar_w = rect.width - 2 * margin - label_w - value_w
+    y = rect.y + 140
+    self._text(tr("baseline"), bar_x + bar_w / 2 - 50, y - 6, 26, color=GUIDE_DIM)
+    self._text("-50%", bar_x, y - 6, 26, color=GUIDE_DIM)
+    self._text("+50%", bar_x + bar_w - 60, y - 6, 26, color=GUIDE_DIM)
+    y += 36
+    for label, learned, base, fraction, note in learned_rows(s):
+      self._text(tr(label), rect.x + margin, y, 38, bold=True)
+      self._text(f"{learned}  /  {base}", rect.x + margin + label_w, y, 36)
+      self._bar(bar_x, y + 6, bar_w, 28, fraction)
+      pct = "" if fraction is None else f"{fraction * 100:+.0f}%"
+      self._text(f"{pct}  {tr(note)}".strip(), rect.x + margin + label_w, y + 44, 26, color=GUIDE_DIM)
+      y += 100
+
+    # delay by speed bin: one column each, baseline as a line
+    bins = s["bins"]
+    chart_top, chart_h = y + 20, rect.y + rect.height - 70 - (y + 20)
+    self._text(tr("Delay by speed (StarPilot learns one per speed band; Adv. FP uses one for all speeds)"),
+               rect.x + margin, chart_top - 10, 28, color=GUIDE_DIM)
+    chart_top += 30
+    chart_h -= 30
+    if bins and chart_h > 60:
+      max_delay = max(1.0, s["delay_base"] * 1.5, *(b[1] for b in bins))
+      col_w = (rect.width - 2 * margin) / len(bins)
+      base_y = chart_top + chart_h - s["delay_base"] / max_delay * (chart_h - 40)
+      for i, (speed, delay, estimated) in enumerate(bins):
+        h = delay / max_delay * (chart_h - 40)
+        x = rect.x + margin + i * col_w
+        color = deviation_color(delay / s["delay_base"] - 1) if estimated else LEARNED_NONE
+        rl.draw_rectangle_rec(rl.Rectangle(x + col_w * 0.2, chart_top + chart_h - h, col_w * 0.6, h), color)
+        self._text(f"{delay:.2f}s", x + col_w * 0.2, chart_top + chart_h - h - 30, 26)
+        self._text(f"{speed * 2.237:.0f} mph", x + col_w * 0.25, chart_top + chart_h + 4, 26, color=GUIDE_DIM)
+      rl.draw_line_ex(rl.Vector2(rect.x + margin, base_y), rl.Vector2(rect.x + rect.width - margin, base_y), 3, rl.WHITE)
+    elif chart_h > 60:
+      self._text(tr("No speed-band delays stored for this tune yet"), rect.x + margin, chart_top + 20, 30, color=GUIDE_DIM)
+
+    footer = "grey = not learned yet · green within 10% · yellow 10-25% · red over 25%   ·   " + \
+      (f"Tap for next tune ({self._page + 1}/{len(self._pages)})" if self._page < len(self._pages) - 1 else "Tap to close")
+    self._text(tr(footer), rect.x + margin, rect.y + rect.height - 50, 28, color=GUIDE_DIM)
+
+
+def _reset_learned() -> None:
+  profile = bradley.load()[bradley.LATERAL_PROFILE]
+  name = PROFILE_NAMES.get(profile, profile)
+
+  def confirmed(result) -> None:
+    from openpilot.system.ui.widgets import DialogResult
+    if result != DialogResult.CONFIRM:
+      return
+    try:
+      if bradley_learned.request_reset(profile) == "next_drive":
+        _request_restart()  # onroad: restart now so it applies right away; offroad: applies when the car starts
+    except (OSError, ValueError):
+      cloudlog.exception("bradley menu: learned reset failed")
+    _summary_cache["t"] = -10.0
+
+  gui_app.push_widget(ConfirmDialog(
+    tr(f"Reset what {name} has learned?\n\nIts steer delay and torque (friction, lat-accel factor) go back to the " +
+       "profile's baseline and relearn while you drive. Steer ratio and alignment are kept. Other tunes are untouched."),
+    tr("RESET"), callback=confirmed))
+
+
 class _GuideHeader(ListItem):
   """Menu header row: tapping it opens the comparison tables instead of toggling a description."""
 
@@ -288,18 +494,26 @@ def bradley_menu_items() -> list:
                               button_width=230, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
                               icon="speed_limit.png")
   mode_holder["item"] = mode
-  mode.show_all_choices = True  # the large settings editor otherwise shows only 3 of the 4 choices
+  mode.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
   items.append(mode)
 
   lat_holder = {}
   lateral = multiple_button_item(lambda: tr("Lateral Tune"), lambda: tr(LATERAL_DESCRIPTION + RESTART_NOTE),
                                  buttons=[lambda n=n: tr(n) for _, n in LATERAL_PROFILES],
-                                 selected_index=_current_lateral_profile(), button_width=230,
+                                 selected_index=_current_lateral_profile(), button_width=190,
                                  callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
                                  icon="chffr_wheel.png")
   lat_holder["item"] = lateral
-  lateral.show_all_choices = True  # the large settings editor otherwise shows only 3 of the 4 choices
+  lateral.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
   items.append(lateral)
+
+  learned_view = LearnedTuneView()
+  learned = button_item(lambda: tr("Learned Tune: ") + PROFILE_NAMES.get(bradley.load()[bradley.LATERAL_PROFILE], ""),
+                        lambda: tr("VIEW"), lambda: tr(LEARNED_DESCRIPTION), callback=lambda: gui_app.push_widget(learned_view))
+  learned.action_item.set_value(learned_row_value)
+  items.append(learned)
+  items.append(button_item(lambda: tr("Reset Learned Tune: ") + PROFILE_NAMES.get(bradley.load()[bradley.LATERAL_PROFILE], ""),
+                           lambda: tr("RESET"), lambda: tr(RESET_DESCRIPTION), callback=_reset_learned))
 
   for key, title, desc in TOGGLES + (DISPLAY_TOGGLE,):
     holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
