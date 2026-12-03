@@ -1,0 +1,88 @@
+"""Bradley's menu: the green / yellow / red row that says whether changed settings are in effect yet."""
+import pytest
+
+from opendbc.car.mazda import bradley
+from openpilot.starpilot.bradley import applied, ghost
+
+
+@pytest.fixture
+def menu(tmp_path, monkeypatch):
+  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path / "params"))
+  monkeypatch.setattr(applied, "BOOT_PATH", str(tmp_path / "boot.json"))
+  monkeypatch.setattr(applied, "DRIVE_PATH", str(tmp_path / "drive.json"))
+  monkeypatch.setenv(ghost.ENV, "1")
+  card = {"alive": True}
+  monkeypatch.setattr(applied, "_alive", lambda pid: card["alive"])
+  return card
+
+
+def test_nothing_changed(menu):
+  applied.record_boot()
+  applied.record_drive()
+  for onroad in (False, True):
+    s = applied.status(onroad)
+    assert (s.level, s.title, s.detail) == (applied.CURRENT, "Everything current", "")
+
+
+def test_car_off_changes_load_by_themselves(menu):
+  applied.record_boot()
+  applied.record_drive()
+  bradley.save(bradley.LATERAL_PROFILE, bradley.CLAUDE)
+  bradley.save(bradley.MRCC_ONLY, True)
+  s = applied.status(onroad=False)
+  assert s.level == applied.NEXT_DRIVE
+  assert s.color == applied.COLORS[applied.CURRENT]  # green: nothing to do
+  assert s.changes == ("Lateral Tune 27jwong → Claude", "Longitudinal Control Blended / openpilot → MRCC")
+
+
+def test_car_on_with_older_settings_needs_a_restart(menu):
+  applied.record_boot()
+  applied.record_drive()
+  bradley.save(bradley.TIRE_CORRECTION, True)
+  s = applied.status(onroad=True)
+  assert (s.level, s.title, s.changes) == (applied.RESTART, "Restart needed", ("Tire Speed Correction on",))
+
+  applied.record_drive()  # openpilot restarted and picked them up
+  assert applied.status(onroad=True).level == applied.CURRENT
+
+
+def test_changing_back_is_current_again(menu):
+  applied.record_drive()
+  bradley.save(bradley.LATERAL_PROFILE, bradley.MORETORE)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.JWONG)
+  assert applied.status(onroad=True).level == applied.CURRENT
+
+
+def test_while_openpilot_starts(menu):
+  menu["alive"] = False
+  applied.record_drive()
+  bradley.save(bradley.LATERAL_PROFILE, bradley.CLAUDE)
+  assert applied.status(onroad=True).title == "openpilot is starting"
+
+
+def test_ghost_mode_needs_a_reboot(menu):
+  applied.record_boot()
+  applied.record_drive()
+  bradley.save(bradley.GHOST_MODE, False)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.FROGPILOT)
+  for onroad in (False, True):
+    s = applied.status(onroad)
+    assert (s.level, s.title) == (applied.REBOOT, "Reboot needed")
+    assert s.changes == ("Ghost Mode off", "Lateral Tune 27jwong → FrogPilot")
+
+
+def test_live_display_rows_never_need_a_restart(menu):
+  applied.record_boot()
+  applied.record_drive()
+  bradley.save(bradley.STEER_COLUMN, False)
+  bradley.save(bradley.LOOKAHEAD_BAR, False)
+  assert applied.status(onroad=True).level == applied.CURRENT
+
+
+def test_pending_learned_reset(menu, monkeypatch):
+  from openpilot.starpilot.lateral import bradley_learned
+  applied.record_drive()
+  monkeypatch.setattr(bradley_learned, "reset_pending", lambda profile: True)
+  s = applied.status(onroad=True)
+  assert (s.level, s.notes) == (applied.RESTART, ("learned tune reset",))
+  assert applied.status(onroad=False).level == applied.NEXT_DRIVE

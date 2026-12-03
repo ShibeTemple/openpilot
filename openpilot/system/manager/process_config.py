@@ -124,6 +124,11 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 
+def bradley_tailscale(started: bool, params: Params, CP: car.CarParams) -> bool:  # Bradley's menu
+  from openpilot.starpilot.bradley.connect.tailscale import should_run
+  return should_run(started, params, CP)
+
+
 def sentry_motion(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started and sentry_enabled(params)
 
@@ -238,6 +243,10 @@ procs = [
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", always_run),
+  # Bradley's menu: steering-correction counts while driving, Bradley Connect sync while parked, optional Tailscale
+  PythonProcess("bradley_steerwatchd", "openpilot.starpilot.bradley.steerwatchd", only_onroad),
+  PythonProcess("bradley_connectd", "openpilot.starpilot.bradley.connect.daemon", only_offroad, enabled=not PC),
+  PythonProcess("bradley_tailscaled", "openpilot.starpilot.bradley.connect.tailscaled", bradley_tailscale, enabled=not PC),
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),

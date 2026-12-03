@@ -451,8 +451,10 @@ class OnroadView:
       self.alert.render(content, state.alert)
     finally:
       clip.end_scissor_mode()
+    from openpilot.starpilot.ui import bradley_steer_column  # Bradley's menu: steering column beside the developer sidebar
+    bradley_width = 0 if self.projection_viewport else bradley_steer_column.render(self.fonts, width, height)
     if not self.projection_viewport and state.appearance.show_developer_sidebar:
-      render_live_sidebar(self.fonts, rl.Rectangle(width, 0, SIDEBAR_WIDTH, height), state.developer_metrics)
+      render_live_sidebar(self.fonts, rl.Rectangle(width + bradley_width, 0, SIDEBAR_WIDTH, height), state.developer_metrics)
     # Projection has its own permanent escape control in this corner; the native
     # favorite-menu hint would overlap it and does not control projected input.
     if not self.projection_viewport and not state.quick_select_open and state.alert.size == AlertSize.NONE:

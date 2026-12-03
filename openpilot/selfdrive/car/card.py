@@ -477,8 +477,8 @@ class Car:
       self.RI, self.CP, cp_bytes, startup_preferences.tesla_preap_radar)
     from openpilot.starpilot.car.subaru.smoothing import install as install_subaru_smoothing
     install_subaru_smoothing(self.CP, cp_bytes, startup_preferences.subaru_smoothing, self.params)
-    from openpilot.starpilot.lateral import bradley_learned  # Bradley's menu
-    bradley_learned.sync(self.params, self.CP.carFingerprint)  # Bradley's menu: this profile's learned values, before the learners start
+    from openpilot.starpilot.bradley import drive_start as bradley_drive_start  # Bradley's menu
+    bradley_drive_start(self.params, self.CP.carFingerprint)  # Bradley's menu: this tune's learned values; settings in effect
     self.params.put("CarParams", cp_bytes, block=True)
     put_cache(self.params, "CarParamsCache", self.CP)
     put_cache(self.params, "CarParamsPersistent", self.CP)

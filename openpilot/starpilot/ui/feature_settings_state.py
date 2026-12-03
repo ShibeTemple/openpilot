@@ -119,6 +119,7 @@ class FeatureRow:
   accepted_finding_value: float | None = None
   coordinate_locked: bool | None = None
   learning_eligible: bool | None = None
+  accent: tuple[int, int, int] | None = field(default=None, compare=False, repr=False)  # Bradley's menu: status tint
 
 
 @dataclass(frozen=True)

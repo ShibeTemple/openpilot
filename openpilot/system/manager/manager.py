@@ -103,6 +103,10 @@ def manager_init() -> None:
   params.put_bool("IsReleaseBranch", build_metadata.release_channel, block=True)
   params.put("HardwareSerial", serial, block=True)
 
+  from openpilot.starpilot.bradley import applied as bradley_applied, ghost as bradley_ghost  # Bradley's menu
+  bradley_ghost.apply_at_boot(params)  # Bradley's menu: Ghost Mode, before registration can reach comma
+  bradley_applied.record_boot()  # Bradley's menu: for the settings status row
+
   # set dongle id
   reg_res = register(show_spinner=True)
   if reg_res:
@@ -150,6 +154,8 @@ def manager_thread() -> None:
   if os.getenv('STARPILOT_CLOUD_DISABLED') == '1' or (params.get("DongleId") in (None, UNREGISTERED_DONGLE_ID) and
       active_provider().name != 'konik'):
     ignore += ["manage_athenad", "uploader"]
+  from openpilot.starpilot.bradley import ghost as bradley_ghost  # Bradley's menu
+  ignore += bradley_ghost.blocked_processes()  # Bradley's menu: Ghost Mode also stops usage stats
   if os.getenv("NOBOARD") is not None:
     ignore.append("pandad")
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]

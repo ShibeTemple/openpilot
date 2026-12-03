@@ -7,7 +7,10 @@ Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comp
 """
 import time
 
+from dataclasses import replace
+
 from opendbc.car.mazda import bradley
+from openpilot.starpilot.bradley import applied
 from openpilot.starpilot.lateral import bradley_learned
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -16,8 +19,8 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-from openpilot.system.ui.widgets.list_view import (ITEM_TEXT_VALUE_COLOR, ListItem, TextAction, button_item,
-                                                   multiple_button_item, toggle_item)
+from openpilot.system.ui.widgets.list_view import (ITEM_TEXT_VALUE_COLOR, DualButtonAction, ListItem, TextAction,
+                                                   button_item, multiple_button_item, toggle_item)
 from openpilot.system.ui.lib.multilang import tr
 
 RESTART_NOTE = "<br><br>Applies on the next drive; changing it restarts openpilot if the car is on."
@@ -51,8 +54,37 @@ DISPLAY_TOGGLE = (
   "<b>white</b> = openpilot, <b>blue</b> = stock MRCC, in between while Blended mode crossfades. " +
   "In MRCC S&G it turns white only while the comma holds the car at a stop. Hidden while cruise is off.</li></ul>")
 
-LATERAL_PROFILES = ((bradley.JWONG, "27jwong"), (bradley.MORETORE, "MoreTore"), (bradley.FROGPILOT, "FrogPilot"),
-                    (bradley.ADVANCED_FROGPILOT, "Adv. FP"), (bradley.CLAUDE, "Claude"))
+# read live by the UI: no restart
+LIVE_DISPLAY_TOGGLES = (
+  (bradley.STEER_COLUMN,
+   "Onroad Steering Column",
+   "A column beside the developer sidebar, while driving:" +
+   "<ul><li><b>Learned values:</b> steer delay, friction and lat-accel factor next to the tune's baseline " +
+   "(green within 10%, yellow 10-25%, red over 25%)</li>" +
+   "<li><b>Corrections this drive:</b> how often the car had to fix its own steering: <b>late</b> (behind a curve), " +
+   "<b>overshoot</b> (past it, then back), <b>sharp</b> (a sudden catch-up), and <b>overrides</b> (you took over). " +
+   "Lower is better.</li>" +
+   "<li><b>Clean curves:</b> share of curves taken with none of those</li>" +
+   "<li><b>Torque limit:</b> how often the Mazda's torque rate limit held the steering back</li></ul>" +
+   "Each drive's counts are also saved with the drive for Bradley Connect."),
+  (bradley.LOOKAHEAD_BAR,
+   "Lookahead Bar",
+   "A white bar across the driving path at the point the steering controller acts on: the model's action time " +
+   "(learned steer delay plus StarPilot's small fixed lead), drawn at that time ahead along the path. " +
+   "It moves out with speed and with a longer delay."),
+)
+
+STATUS_DESCRIPTION = (
+  "Whether openpilot is running with the settings shown. Bradley's settings are read when openpilot starts, " +
+  "not live." +
+  "<ul><li><b>Green:</b> everything is in effect, or, with the car off, your changes load by themselves when the car " +
+  "starts</li>" +
+  "<li><b>Yellow, restart needed:</b> the car is on and openpilot is still running older settings. RESTART restarts " +
+  "openpilot (a few seconds, disengages); REBOOT restarts the whole device.</li>" +
+  "<li><b>Red, reboot needed:</b> Ghost Mode changed. It is set when the device boots.</li></ul>" +
+  "The onroad steering column and lookahead bar change right away.")
+
+LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES)
 PROFILE_NAMES = dict(LATERAL_PROFILES)
 LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
@@ -107,9 +139,70 @@ LONG_MODE_DESCRIPTION = (
 
 def _request_restart() -> None:
   Params().put_bool("OnroadCycleRequested", True, block=True)
+  _status_cache["t"] = -10.0
 
 
-def _toggle_callback(item, key: str, state: bool) -> bool:
+# ---- settings status: green / yellow / red, with RESTART and REBOOT ---------------------------------------------------
+_status_cache = {"t": -10.0, "onroad": None, "status": None}
+
+
+def current_status() -> applied.Status:
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  onroad = bool(ui_state.started)
+  now = time.monotonic()
+  if now - _status_cache["t"] > 1.0 or _status_cache["onroad"] != onroad:  # snapshots run every frame
+    try:
+      _status_cache["status"] = applied.status(onroad)
+    except Exception:
+      cloudlog.exception("bradley menu: settings status failed")
+      _status_cache["status"] = applied.Status(applied.CURRENT, "Status unavailable")
+    _status_cache["t"], _status_cache["onroad"] = now, onroad
+  return _status_cache["status"]
+
+
+def _confirm(text: str, button: str, action) -> None:
+  def done(result) -> None:
+    from openpilot.system.ui.widgets import DialogResult
+    if result == DialogResult.CONFIRM:
+      action()
+  gui_app.push_widget(ConfirmDialog(tr(text), tr(button), callback=done))
+
+
+def _confirm_restart() -> None:
+  _confirm("Restart openpilot now?\n\nIt disengages and comes back in a few seconds with the new settings.",
+           "RESTART", _request_restart)
+
+
+def _reboot() -> None:
+  Params().put_bool("DoReboot", True, block=True)
+
+
+def _confirm_reboot() -> None:
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  if ui_state.started:
+    _confirm("Reboot the device now?\n\nThe car is on: openpilot is off for about a minute while it reboots.",
+             "REBOOT", _reboot)
+  else:
+    _confirm("Reboot the device now?", "REBOOT", _reboot)
+
+
+def _status_row(row):
+  """Large settings adapter: the status detail as the row's second line, tinted by level."""
+  s = current_status()
+  return replace(row, value=s.detail, accent=s.color)
+
+
+def status_item() -> ListItem:
+  action = DualButtonAction(lambda: tr("RESTART"), lambda: tr("REBOOT"), left_callback=_confirm_restart,
+                            right_callback=_confirm_reboot)
+  action.left_button.set_visible(lambda: current_status().level == applied.RESTART)
+  item = ListItem(title=lambda: tr("Settings: ") + tr(current_status().title), description=lambda: tr(STATUS_DESCRIPTION),
+                  action_item=action)
+  item.bradley_row = _status_row
+  return item
+
+
+def _toggle_callback(item, key: str, state: bool, restart: bool = True) -> bool:
   try:
     bradley.save(key, state)
   except OSError:
@@ -117,7 +210,9 @@ def _toggle_callback(item, key: str, state: bool) -> bool:
     item.action_item.set_state(bradley.load()[key])  # show what is actually stored
     return False
   item.action_item.set_state(state)
-  _request_restart()
+  if restart:
+    _request_restart()
+  _status_cache["t"] = -10.0
   return True
 
 
@@ -486,7 +581,7 @@ class _GuideHeader(ListItem):
 
 def bradley_menu_items() -> list:
   settings = bradley.load()
-  items = [_GuideHeader()]
+  items = [_GuideHeader(), status_item()]
 
   mode_holder = {}
   mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),
@@ -519,6 +614,13 @@ def bradley_menu_items() -> list:
     holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
     item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d) + tr(RESTART_NOTE), settings[key],
                        callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state), icon="chffr_wheel.png")
+    holder["item"] = item
+    items.append(item)
+  for key, title, desc in LIVE_DISPLAY_TOGGLES:
+    holder = {}
+    item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d), settings[key],
+                       callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state, restart=False),
+                       icon="chffr_wheel.png")
     holder["item"] = item
     items.append(item)
   return items

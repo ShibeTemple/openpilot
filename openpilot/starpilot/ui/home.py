@@ -163,7 +163,8 @@ class HomeView:
     metrics = [("TEMP", temperature, rl.Color(201, 34, 49, 255) if state.temperature_high else rl.WHITE, 338),
                ("VEHICLE" if state.vehicle_online else "NO", "ONLINE" if state.vehicle_online else "PANDA",
                 rl.WHITE if state.vehicle_online else rl.Color(201, 34, 49, 255), 496),
-               ("CONNECT", state.connection, rl.WHITE if state.connection == "ONLINE" else rl.Color(218, 202, 37, 255), 654)]
+               ("CONNECT", state.connection, rl.WHITE if state.connection in ("ONLINE", "GHOST") else  # GHOST: Bradley's menu
+                rl.Color(218, 202, 37, 255), 654)]
     for label, value, color, y in metrics:
       rect = rl.Rectangle(30, y, 240, 126)
       clip.begin_scissor_mode(34, y, 18, 126)

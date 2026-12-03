@@ -18,6 +18,8 @@ from openpilot.system import sentry
 
 
 def launcher(proc: str, name: str) -> None:
+  from openpilot.starpilot.bradley import ghost as bradley_ghost  # Bradley's menu
+  bradley_ghost.install_guard()  # Bradley's menu: Ghost Mode refuses comma.ai names in every process
   sentry.init()
   sentry.set_tag("daemon", name)
   try:

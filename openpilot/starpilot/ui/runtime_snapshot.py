@@ -816,6 +816,10 @@ class RuntimeSnapshotAdapter:
       strength = max(0, min(5, raw_strength + 1)) if raw_strength > 0 else 0
       ping = int(device.lastAthenaPingTime)
       connection = "ONLINE" if 0 < ping <= now_ns and now_ns - ping < 80_000_000_000 else "OFFLINE"
+    from openpilot.starpilot.bradley import ghost as bradley_ghost  # Bradley's menu
+    ghost = bradley_ghost.active()  # Bradley's menu: Ghost Mode has no comma account to pair with or ping
+    if ghost:
+      connection = "GHOST"
     try:
       value = self.bluetooth_powered() if mode == ShellMode.HOME and self.bluetooth_powered is not None else ""
       bluetooth = value if value in ("off", "on", "connected") else "on" if value is True else "off" if value is False else ""
@@ -839,7 +843,7 @@ class RuntimeSnapshotAdapter:
                            HomeMode.EXPERIMENTAL if experimental else HomeMode.CHILL),
                      experimental_enabled=experimental, experimental_available=bool(ui.has_longitudinal_control),
                      stats=self.home_stats(bool(ui.is_metric)) if mode == ShellMode.HOME and self.home_stats is not None else None,
-                     paired=bool(ui.prime_state.is_paired()), network=network, network_strength=strength,
+                     paired=ghost or bool(ui.prime_state.is_paired()), network=network, network_strength=strength,
                      temperature_c=device.maxTempC if device is not None else None, metric=bool(ui.is_metric),
                      temperature_high=device is not None and device.thermalStatus != log.DeviceState.ThermalStatus.ok,
                      vehicle_online=panda_connected, connection=connection,
@@ -856,7 +860,7 @@ class RuntimeSnapshotAdapter:
                           "Manage Bluetooth devices" if item == Destination.BLUETOOTH else
                           ("Available With the Vehicle Off" if confirmed_offroad else "Offroad state is unavailable")) for item in Destination)
     settings = SettingsState(sidebar_expanded=sidebar_expanded, compact_y=compact_y,
-                             compact_scroll_x=compact_scroll_x, paired=bool(ui.prime_state.is_paired()),
+                             compact_scroll_x=compact_scroll_x, paired=ghost or bool(ui.prime_state.is_paired()),
                              availability=availability)
     if mode != ShellMode.SETTINGS:
       selected = Destination.STAR

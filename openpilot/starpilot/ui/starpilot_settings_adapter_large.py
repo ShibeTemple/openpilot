@@ -143,6 +143,8 @@ class StarPilotSettingsAdapterLarge(Widget):
       if choices and getattr(item, "show_all_choices", False):  # Bradley's menu: one button per choice, not 3 quick picks
         row = FeatureRow(key, row.label, value, choices=choices, available=enabled, actions=buttons,
                          presets=tuple((choice, choice) for choice in choices), page=key)
+      if getattr(item, "bradley_row", None) is not None:  # Bradley's menu: status rows set their detail and tint
+        row = item.bradley_row(row)
       rows.append(row)
     return self._state(page, rows)
 

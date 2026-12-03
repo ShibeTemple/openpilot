@@ -43,6 +43,9 @@ def init(project: SentryProject = SentryProject.SELFDRIVE) -> bool:
   global sdk, _initialized_pid
   if PC:
     return False
+  from openpilot.starpilot.bradley import ghost as bradley_ghost  # Bradley's menu
+  if bradley_ghost.active():  # Bradley's menu: Ghost Mode sends no crash reports (still saved on the device)
+    return False
   fresh = _initialized_pid != os.getpid()
   try:
     if fresh:

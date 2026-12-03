@@ -202,6 +202,8 @@ class ModelRenderer(ModelGeometry, Widget):
     # Draw elements
     self._draw_lane_lines()
     self._draw_path(sm)
+    from openpilot.starpilot.ui import bradley_lookahead  # Bradley's menu
+    bradley_lookahead.draw(self, sm)  # Bradley's menu: white bar where the steering looks ahead to
 
     if render_lead_indicator and radar_state:
       self._draw_lead_indicator()

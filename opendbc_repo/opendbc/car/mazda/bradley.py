@@ -17,7 +17,9 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   - selfdrive/modeld/modeld.py, lat delay / action time / action smoothing: FrogPilot's model action
   - selfdrive/locationd/lagd.py, learner speed and published delay: FrogPilot's delay rule
   Claude (claude_active): selfdrive/controls/lib/latcontrol_torque.py, __init__ and the friction line
-  Learned values per profile (starpilot/lateral/bradley_learned.py): selfdrive/car/card.py, before CarParams is written
+  Learned values per profile and the settings in effect (starpilot/bradley/__init__.py drive_start):
+  - selfdrive/car/card.py, before CarParams is written
+  Ghost Mode, the status row, the onroad steering column and lookahead bar: hook lists in starpilot/bradley/*.py
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
 If a merge drops a hook, the matching setting silently stops working, so re-check them after merging.
@@ -46,6 +48,8 @@ ADVANCED_FROGPILOT = "advanced_frogpilot"
 # (starpilot/lateral/bradley_claude.py)
 CLAUDE = "claude"
 LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE)
+PROFILE_LABELS = {JWONG: "27jwong", MORETORE: "MoreTore", FROGPILOT: "FrogPilot", ADVANCED_FROGPILOT: "Adv. FP",
+                  CLAUDE: "Claude"}
 # gen2_longitudinal.py: PI gains, output shaping and standstill go-delay
 GEN2_LONG_TUNE = "JwongGen2LongTune"
 # MRCC drives longitudinal alone; openpilot steers only. Blended vs openpilot-only stays on BlendedACC.
@@ -55,6 +59,12 @@ MRCC_ONLY = "MrccOnly"
 MRCC_SNG = "MrccStopAndGo"
 # onroad display additions (the pedal-owner bar); OFF draws exactly what StarPilot draws
 BRADLEY_DISPLAY = "BradleyDisplay"
+# Network > Advanced: the device contacts no comma.ai server (starpilot/bradley/ghost.py). Read at boot.
+GHOST_MODE = "GhostMode"
+# onroad: a column beside the developer sidebar with learned values and steering-correction counts. Read live.
+STEER_COLUMN = "BradleySteerColumn"
+# onroad: a white bar across the path where the steering controller looks ahead to (the model's action time). Read live.
+LOOKAHEAD_BAR = "BradleyLookaheadBar"
 
 DEFAULTS = {
   TIRE_CORRECTION: False,
@@ -63,6 +73,9 @@ DEFAULTS = {
   MRCC_ONLY: False,
   MRCC_SNG: False,
   BRADLEY_DISPLAY: False,
+  GHOST_MODE: True,
+  STEER_COLUMN: True,
+  LOOKAHEAD_BAR: True,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")

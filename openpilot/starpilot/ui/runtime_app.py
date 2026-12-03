@@ -1394,6 +1394,8 @@ class StarShellSession:
     snapshot = update_rear_fog(self, snapshot, onroad=mode == ShellMode.ONROAD)
     if mode == ShellMode.ONROAD and self.profile == Profile.LARGE:
       width = getattr(self, '_onroad_page_width', 2160.0) - (SIDEBAR_WIDTH if snapshot.onroad.appearance.show_developer_sidebar else 0)
+      from openpilot.starpilot.ui.bradley_steer_column import reserved_width as bradley_column_width  # Bradley's menu
+      width -= bradley_column_width()  # Bradley's menu: the onroad steering column
       snapshot = fit_road_snapshot(snapshot, width)
     if mode == ShellMode.HOME:
       now = time.monotonic()
