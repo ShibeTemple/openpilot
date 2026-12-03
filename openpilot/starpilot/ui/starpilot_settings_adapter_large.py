@@ -139,7 +139,11 @@ class StarPilotSettingsAdapterLarge(Widget):
         buttons = ((tr(action._state.value), action._state != SshKeyActionState.LOADING),)
       else:
         enabled = False
-      rows.append(FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons))
+      row = FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons)
+      if choices and getattr(item, "show_all_choices", False):  # Bradley's menu: one button per choice, not 3 quick picks
+        row = FeatureRow(key, row.label, value, choices=choices, available=enabled, actions=buttons,
+                         presets=tuple((choice, choice) for choice in choices), page=key)
+      rows.append(row)
     return self._state(page, rows)
 
   def _state(self, page, rows):

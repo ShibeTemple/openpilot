@@ -288,6 +288,7 @@ def bradley_menu_items() -> list:
                               button_width=230, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
                               icon="speed_limit.png")
   mode_holder["item"] = mode
+  mode.show_all_choices = True  # the large settings editor otherwise shows only 3 of the 4 choices
   items.append(mode)
 
   lat_holder = {}
@@ -297,6 +298,7 @@ def bradley_menu_items() -> list:
                                  callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
                                  icon="chffr_wheel.png")
   lat_holder["item"] = lateral
+  lateral.show_all_choices = True  # the large settings editor otherwise shows only 3 of the 4 choices
   items.append(lateral)
 
   for key, title, desc in TOGGLES + (DISPLAY_TOGGLE,):
