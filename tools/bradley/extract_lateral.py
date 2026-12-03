@@ -160,21 +160,101 @@ def extract(log, raw: bytes) -> tuple[dict, dict]:
   return arrays, meta
 
 
+def _interp(arrays, key, t):
+  times, values = arrays.get(key.split(".")[0] + ".t"), arrays.get(key)
+  if times is None or values is None or len(times) < 2:
+    return np.full(len(t), np.nan)
+  return np.interp(t, times, values.astype(np.float64))
+
+
+def _lowpass(x, dt, hz):
+  alpha = dt / (dt + 1 / (2 * np.pi * hz))
+  out = np.empty_like(x)
+  acc = x[0] if len(x) else 0.0
+  for k, v in enumerate(x):
+    acc += alpha * (v - acc)
+    out[k] = acc
+  return out
+
+
+def summarize(arrays: dict, meta: dict) -> dict:
+  """A few hundred bytes per segment: which tune ran, how engaged, how well and how smoothly it tracked."""
+  def r(x, n=4):
+    return None if x is None or not np.isfinite(x) else round(float(x), n)
+  out = {"init": meta.get("init"), "alerts": sorted({a["text1"] for a in meta["alerts"] if a["text1"]}),
+         "events": sorted({n for e in meta["events"] for n in e["names"]})}
+  cp = meta.get("carParams") or {}
+  out["carParams"] = {k: cp.get(k) for k in ("steerActuatorDelay", "steerRatio", "centerToFront", "steerAtStandstill", "torque")}
+  t = arrays.get("cs.t")
+  if t is None or len(t) < 100:
+    out["duration_s"] = 0
+    return out
+  out["duration_s"] = r(t[-1] - t[0], 1)
+  v = arrays["cs.vEgo"].astype(np.float64)
+  out["speed_mean"], out["speed_max"] = r(v.mean(), 2), r(v.max(), 2)
+  lat = _interp(arrays, "cc.latActive", t) > 0.5
+  fast = lat & (v > 9.0) & ~(arrays["cs.pressed"] > 0)
+  out["lat_active_s"], out["lat_active_fast_s"] = r(lat.sum() * 0.01, 1), r(fast.sum() * 0.01, 1)
+  pressed = arrays["cs.pressed"].astype(bool)
+  out["override_count"] = int(np.sum(pressed[1:] & ~pressed[:-1] & lat[1:]))
+  if "delay.value" in arrays:
+    d = arrays["delay.value"]
+    out["delay"] = {"min": r(d.min()), "median": r(np.median(d)), "max": r(d.max()),
+                    "status_last": int(arrays["delay.status"][-1]), "estimate_last": r(arrays["delay.estimate"][-1])}
+  if "torqued.latAccelFactor" in arrays:
+    out["torqued"] = {k: r(arrays[f"torqued.{k}"][-1]) for k in ("useParams", "latAccelFactor", "friction", "offset")}
+  if "params.steerRatio" in arrays:
+    out["params"] = {"steerRatio": r(np.median(arrays["params.steerRatio"])), "roll_abs": r(np.median(np.abs(arrays["params.roll"]))),
+                     "angleOffset": r(np.median(arrays["params.angleOffsetAvg"]))}
+  if fast.sum() < 300:
+    return out
+  ct = arrays["ctl.t"]
+  active = _interp(arrays, "ctl.active", ct) > 0.5
+  vc = _interp(arrays, "cs.vEgo", ct)
+  sel = active & (vc > 9.0)
+  if "ctl.p" in arrays and sel.sum() > 100:
+    err, pterm = arrays["ctl.error"][sel].astype(np.float64), arrays["ctl.p"][sel].astype(np.float64)
+    big = np.abs(err) > 0.05
+    out["controller"] = {
+      "p_over_error": r(np.median(pterm[big] / err[big])) if big.sum() > 20 else None,  # Adv. FP ~1.0; StarPilot = KP_INTERP
+      "i_abs_median": r(np.median(np.abs(arrays["ctl.i"][sel]))),
+      "jerk_term_used": bool(np.mean(np.abs(arrays.get("ctl.desiredLatJerk", np.zeros(1))[sel] if "ctl.desiredLatJerk" in arrays else 0)) > 1e-4),
+      "saturated_frac": r(np.mean(arrays["ctl.saturated"][sel])),
+      "tracking_rms": r(np.sqrt(np.mean((arrays["ctl.desiredLatAccel"][sel] - arrays["ctl.actualLatAccel"][sel]) ** 2))),
+    }
+  torque = _interp(arrays, "cc.torque", t)[fast]
+  rate = arrays["cs.rate"].astype(np.float64)[fast]
+  if len(torque) > 300:
+    hf = torque - _lowpass(torque, 0.01, 1.0)
+    dtq = np.diff(torque)
+    moving = np.abs(dtq) > 1e-4
+    reversals = np.sum((np.sign(dtq[1:]) != np.sign(dtq[:-1])) & moving[1:] & moving[:-1])
+    out["smoothness"] = {"torque_hf_rms": r(np.sqrt(np.mean(hf ** 2)), 5),
+                         "torque_reversals_per_min": r(reversals / (len(torque) * 0.01 / 60), 1),
+                         "steer_rate_rms_deg_s": r(np.sqrt(np.mean(rate ** 2)), 2)}
+  return out
+
+
 def main():
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("input", type=Path, help="directory holding <route>--<segment>/ folders")
   ap.add_argument("output", type=Path)
   ap.add_argument("--repo", type=Path, default=REPO, help="openpilot checkout for the log schema")
   ap.add_argument("--force", action="store_true")
+  ap.add_argument("--summary", action="store_true", help="write only summary.jsonl (a few hundred bytes per segment)")
+  ap.add_argument("--only", nargs="*", default=None, help="segment names or route prefixes to process")
   args = ap.parse_args()
   log = load_schema(args.repo)
   args.output.mkdir(parents=True, exist_ok=True)
   segments = sorted(p for p in args.input.rglob("*") if p.is_dir() and "--" in p.name and log_file(p) is not None)
   if not segments:
     sys.exit(f"no <route>--<segment> folders with rlog/qlog under {args.input}")
+  if args.only:
+    segments = [p for p in segments if any(p.name == o or p.name.startswith(o + "--") for o in args.only)]
+  summary_path = args.output / "summary.jsonl"
   for n, seg in enumerate(segments, 1):
     out = args.output / f"{seg.name}.npz"
-    if out.exists() and not args.force:
+    if not args.summary and out.exists() and not args.force:
       continue
     path = log_file(seg)
     try:
@@ -183,6 +263,16 @@ def main():
       print(f"[{n}/{len(segments)}] {seg.name}: FAILED {error!r}", flush=True)
       continue
     meta["source"] = path.name
+    if args.summary:
+      try:
+        row = summarize(arrays, meta)
+      except Exception as error:
+        row = {"error": repr(error)}
+      row.update(segment=seg.name, source=path.name)
+      with open(summary_path, "a") as f:
+        f.write(json.dumps(row, default=str, separators=(",", ":")) + "\n")
+      print(f"[{n}/{len(segments)}] {seg.name}: summarized", flush=True)
+      continue
     np.savez_compressed(out, **arrays)
     (args.output / f"{seg.name}.json").write_text(json.dumps(meta, indent=1, default=str))
     print(f"[{n}/{len(segments)}] {seg.name}: {path.name} -> {os.path.getsize(out) // 1024} KB", flush=True)
