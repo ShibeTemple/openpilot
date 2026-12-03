@@ -49,19 +49,23 @@ DISPLAY_TOGGLE = (
   "<b>white</b> = openpilot, <b>blue</b> = stock MRCC, in between while Blended mode crossfades. " +
   "In MRCC S&G it turns white only while the comma holds the car at a stop. Hidden while cruise is off.</li></ul>")
 
-LATERAL_PROFILES = ((bradley.JWONG, "27jwong"), (bradley.MORETORE, "MoreTore"), (bradley.FROGPILOT, "FrogPilot"))
+LATERAL_PROFILES = ((bradley.JWONG, "27jwong"), (bradley.MORETORE, "MoreTore"), (bradley.FROGPILOT, "FrogPilot"),
+                    (bradley.ADVANCED_FROGPILOT, "Adv. FP"))
 LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
-  "<b>FrogPilot</b> = mazda-frogpilot (your previous branch)." +
-  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot 0.335 s (openpilot adds 0.2 s to each)</li>" +
-  "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · MoreTore and FrogPilot " +
+  "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
+  "mazda-frogpilot's values <i>and</i> its steering code." +
+  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot and Adv. FP 0.335 s (openpilot adds 0.2 s to each)</li>" +
+  "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
   "4.687, 0.800, 0.182, none</li>" +
-  "<li><b>Lat-accel factor:</b> 27jwong 1.1 · MoreTore 1.45 · FrogPilot 1.45</li>" +
-  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot 0.33</li>" +
-  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot 41% of wheelbase</li>" +
-  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot no</li></ul>" +
-  "Steering limits are the same in all three. FrogPilot copies that branch's tune values; StarPilot's newer " +
-  "steering controller code is still used, so it is a close replica, not an identical one.")
+  "<li><b>Lat-accel factor:</b> 27jwong 1.1 · the others 1.45</li>" +
+  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot and Adv. FP 0.33</li>" +
+  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot and Adv. FP 41% of wheelbase</li>" +
+  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot and Adv. FP no</li></ul>" +
+  "Steering limits are the same in all four. The first three use StarPilot's steering controller. " +
+  "<b>Adv. FP</b> runs mazda-frogpilot's: its torque controller (kp 1.0, ki 0.3), its model curvature timing and " +
+  "0.1 s smoothing, one learned delay for all speeds (no speed bins), and the model's curve with no StarPilot " +
+  "lane-change smoothing, turn assist or lane centering. StarPilot's gas and brake modes are unchanged.")
 
 LONG_MODES = ("Blended", "openpilot", "MRCC", "MRCC S&G")
 LONG_MODE_DESCRIPTION = (
@@ -134,24 +138,26 @@ def _current_lateral_profile() -> int:
 # Each page: title, column headers, column width fractions, rows, footer. A one-cell row is a section header.
 GUIDE_PAGES = (
   ("Tunes: what each choice sets",
-   ("Setting", "27jwong", "MoreTore", "FrogPilot"), (0.31, 0.23, 0.23, 0.23),
+   ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP"), (0.28, 0.18, 0.18, 0.18, 0.18),
    (("Steering (Lateral Tune selector)",),
-    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s"),
-    ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182"),
-    ("Torque offset", "+0.023 (leans left)", "none", "none"),
-    ("Lat-accel factor", "1.1", "1.45", "1.45"),
-    ("Friction", "0.367", "0.238", "0.33"),
-    ("Center of mass from front", "41%", "38%", "41%"),
-    ("Steer while stopped", "yes", "yes", "no"),
+    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s"),
+    ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182"),
+    ("Torque offset", "+0.023 (leans left)", "none", "none", "none"),
+    ("Lat-accel factor", "1.1", "1.45", "1.45", "1.45"),
+    ("Friction", "0.367", "0.238", "0.33", "0.33"),
+    ("Center of mass from front", "41%", "38%", "41%", "41%"),
+    ("Steer while stopped", "yes", "yes", "no", "no"),
+    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot"),
+    ("Learned delay", "by speed", "by speed", "by speed", "one value"),
     ("Gas & brake (Longitudinal Tune: ON = 27jwong, OFF = MoreTore & FrogPilot)",),
-    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0"),
-    ("Integral gain ki", "1.0", "0.1", "0.1"),
-    ("Speed-error filter", "0.10 s", "none", "none"),
-    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none"),
-    ("Go-delay at a stop", "0.2 s", "none", "none"),
-    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5"),
+    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0"),
+    ("Integral gain ki", "1.0", "0.1", "0.1", "0.1"),
+    ("Speed-error filter", "0.10 s", "none", "none", "none"),
+    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none", "none"),
+    ("Go-delay at a stop", "0.2 s", "none", "none", "none"),
+    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5"),
     ("Tires (Tire Speed Correction)",),
-    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000")),
+    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000", "x1.000")),
    "Tap for longitudinal control modes (1/2)"),
   ("Longitudinal Control: who drives the pedals",
    ("Mode", "While moving", "Stops & pulling away", "Experimental mode"), (0.16, 0.36, 0.28, 0.20),
@@ -160,7 +166,7 @@ GUIDE_PAGES = (
     ("openpilot", "comma (camera) always", "comma", "yes"),
     ("MRCC", "MRCC (radar) always", "MRCC: after ~3 s press Resume or tap gas", "no effect"),
     ("MRCC S&G", "MRCC (radar) always", "comma holds up to 6 s, releases when the lead moves", "only stops and launches"),
-    ("FrogPilot replica: Lateral FrogPilot + MRCC S&G + Longitudinal Tune OFF + Tire OFF",),
+    ("FrogPilot replica: Lateral Adv. FP + MRCC S&G + Longitudinal Tune OFF + Tire OFF",),
     ("Every mode", "MRCC's command is relayed by the comma, so a comma fault still interrupts MRCC", "", "")),
    "Tap to close (2/2)"),
 )

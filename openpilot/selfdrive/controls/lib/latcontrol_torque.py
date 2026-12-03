@@ -60,6 +60,8 @@ class LatControlTorque(LatControl):
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1 / self.dt)
     self.update_limits()
+    from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
+    self.bradley_frogpilot = bradley_frogpilot.create(self, CP, dt)  # Bradley's menu: Advanced FrogPilot controller
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
     self.lat_accel_request_buffer = deque([0.0] * self.lat_accel_request_buffer_len, maxlen=self.lat_accel_request_buffer_len)
@@ -101,6 +103,8 @@ class LatControlTorque(LatControl):
     return get_friction(error, deadzone, threshold, self.torque_params)
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
+    if self.bradley_frogpilot is not None:  # Bradley's menu: Advanced FrogPilot replaces the whole torque path
+      return self.bradley_frogpilot.update(active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay)
     self.flm_surface = self.flm_source.sample(active=active, speed=CS.vEgo)
     if self.manual_flm_effects is not None:
       self.manual_flm_effects.begin_frame()

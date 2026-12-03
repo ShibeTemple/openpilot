@@ -11,6 +11,11 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   - opendbc/car/mazda/carcontroller.py, before create_acc_cmd: stock HOLD/RESUME in MRCC mode
   - opendbc/car/mazda/carcontroller.py, after the MRCC + S&G hook: who has the pedals, for the onroad bar
   - starpilot/ui/onroad.py, after the large status edge:  the pedal-owner bar along the bottom edge
+  Advanced FrogPilot (advanced_frogpilot_active), FrogPilot's steering pipeline:
+  - selfdrive/controls/lib/latcontrol_torque.py, __init__ and top of update: FrogPilot's torque controller
+  - selfdrive/controls/controlsd.py, after the desired curvature is final: FrogPilot's plain curvature path
+  - selfdrive/modeld/modeld.py, lat delay / action time / action smoothing: FrogPilot's model action
+  - selfdrive/locationd/lagd.py, learner speed and published delay: FrogPilot's delay rule
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
 If a merge drops a hook, the matching setting silently stops working, so re-check them after merging.
@@ -33,7 +38,9 @@ TIRE_CORRECTION = "JwongTireCorrection"
 # steering profile: steer delay, torque curve, torque tune, centerToFront, steer at standstill
 LATERAL_PROFILE = "LateralProfile"
 JWONG, MORETORE, FROGPILOT = "27jwong", "moretore", "frogpilot"
-LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT)
+# FrogPilot's car values plus FrogPilot's steering pipeline (starpilot/lateral/bradley_frogpilot.py)
+ADVANCED_FROGPILOT = "advanced_frogpilot"
+LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT)
 # gen2_longitudinal.py: PI gains, output shaping and standstill go-delay
 GEN2_LONG_TUNE = "JwongGen2LongTune"
 # MRCC drives longitudinal alone; openpilot steers only. Blended vs openpilot-only stays on BlendedACC.
@@ -66,6 +73,7 @@ LATERAL_PROFILE_VALUES = {
   FROGPILOT: dict(steer_actuator_delay=0.335, torque_curve=MORETORE_TORQUE_CURVE, lat_accel_factor=1.45, friction=0.33,
                   center_to_front_ratio=0.41, steer_at_standstill=False),
 }
+LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
 
 
 def settings_path() -> str:
@@ -141,6 +149,17 @@ def apply_torque_curve(curves: dict) -> None:
   profile = LATERAL_PROFILE_VALUES.get(load()[LATERAL_PROFILE])
   if CAR.MAZDA_CX_30 in curves and profile is not None:
     curves[CAR.MAZDA_CX_30] = profile["torque_curve"]
+
+
+@cache
+def _advanced_frogpilot_selected() -> bool:
+  # read once per process: a profile change restarts openpilot
+  return load()[LATERAL_PROFILE] == ADVANCED_FROGPILOT
+
+
+def advanced_frogpilot_active(cp) -> bool:
+  """Advanced FrogPilot: modeld, lagd, controlsd and the torque controller run mazda-frogpilot's lateral pipeline."""
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and _advanced_frogpilot_selected()
 
 
 @cache

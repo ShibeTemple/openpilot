@@ -376,6 +376,8 @@ def main(demo=False):
   from openpilot.starpilot.car.subaru.smoothing import read_frozen, seconds as subaru_smooth_seconds, filter_action
   subaru_smoothing = read_frozen(CP, params)
   kona_tau = kona_smoothing(CP)
+  from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
+  frogpilot_lateral = bradley_frogpilot.modeld_active(CP)  # Bradley's menu: Advanced FrogPilot model action
 
   st = time.monotonic()
   cloudlog.warning("loading model")
@@ -567,6 +569,7 @@ def main(demo=False):
     subaru_tau = subaru_smooth_seconds(v_ego, subaru_smoothing)
     volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_tau + volkswagen_tau + kona_tau
+    lat_delay += bradley_frogpilot.LAT_SMOOTH_SECONDS if frogpilot_lateral else 0.0  # Bradley's menu
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
@@ -598,7 +601,7 @@ def main(demo=False):
     transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
     frame_delay = DT_MDL # compensate for time passed since the frame was captured: current_time - timestamp_eof is 50ms on average
     action_delay = DT_MDL / 2 # middle of the interval between model output (current state) and next frame (expected state)
-    lat_action_t = lat_delay + frame_delay + action_delay
+    lat_action_t = lat_delay + frame_delay + (0.0 if frogpilot_lateral else action_delay)  # Bradley's menu: FP is delay + DT_MDL
     long_action_t = long_delay + frame_delay + action_delay
     inputs: dict[str, np.ndarray] = {
       'desire_pulse': vec_desire,
@@ -606,7 +609,7 @@ def main(demo=False):
       'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
     }
 
-    if not sm['carControl'].latActive:
+    if not sm['carControl'].latActive and not frogpilot_lateral:  # Bradley's menu: FrogPilot keeps its previous action
       prev_action.desiredCurvature = sm['controlsState'].curvature
 
     if isinstance(model, (CatalogModelState, LaboratoryPair)) or model is jetlink_model:
@@ -663,6 +666,8 @@ def main(demo=False):
       else:
         action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       filter_action(action, prev_action, v_ego, subaru_tau + volkswagen_tau + kona_tau)
+      if frogpilot_lateral:  # Bradley's menu: FrogPilot's 0.1 s curvature smoothing
+        bradley_frogpilot.model_action(action, prev_action, v_ego, DT_MDL)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

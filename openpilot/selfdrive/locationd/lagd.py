@@ -530,7 +530,8 @@ def main():
   params = Params()
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
 
-  lag_learner = LateralLagEstimator(CP, 1. / SERVICE_LIST['deviceMotion'].frequency)
+  from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
+  lag_learner = LateralLagEstimator(CP, 1. / SERVICE_LIST['deviceMotion'].frequency, **bradley_frogpilot.lagd_kwargs(CP))  # Bradley's menu
   from openpilot.starpilot.lateral.gm_geometry_runtime import GeometryPublicationOwner
   geometry_owner = GeometryPublicationOwner(params, CP)
   drop_state_from_other_default(params, lag_learner.initial_lag)
@@ -551,6 +552,7 @@ def main():
     if sm.frame % 5 == 0:
       lag_learner.update_estimate()
       lag_msg = lag_learner.get_msg(sm.all_checks(), DEBUG)
+      bradley_frogpilot.lagd_publish(CP, lag_learner, lag_msg)  # Bradley's menu: FrogPilot's all-speed delay, no bins
       lag_msg_dat = geometry_owner.delay(lag_msg).to_bytes()
       pm.send('lateralDelay', lag_msg_dat)
 
