@@ -55,7 +55,11 @@ class SoftwareLayout(Widget):
   def __init__(self):
     super().__init__()
 
-    self._onroad_label = ListItem(lambda: tr("Updates are only downloaded while the car is off."))
+    from openpilot.starpilot.ui.onroad_manual_update import OnroadManualUpdate
+    self._manual_onroad = OnroadManualUpdate(ui_state.params, ui_state.is_offroad)
+    self._onroad_label = ListItem(lambda: tr(self._manual_onroad.message or
+                                             "The car is on. Automatic updates wait for the car to be off; a manual " +
+                                             "update below switches the comma Offroad first."))
     self._version_item = text_item(lambda: tr("Current Version"), ui_state.params.get("UpdaterCurrentDescription") or "")
     self._auto_updates_toggle = toggle_item(
       lambda: tr("Automatically Download Updates"),
@@ -101,7 +105,25 @@ class SoftwareLayout(Widget):
   def _render(self, rect):
     self._scroller.render(rect)
 
+  def _confirm_onroad(self, action, run) -> bool:
+    """Manual update while the car is on: warn, then go Offroad and run it. False when already Offroad."""
+    if ui_state.is_offroad():
+      return False
+    if self._manual_onroad.pending is None:
+      gui_app.push_widget(ConfirmDialog(self._manual_onroad.warning(action), tr("GO OFFROAD & UPDATE"),
+                                        callback=lambda result: self._manual_onroad.confirmed(action, run)
+                                        if result == DialogResult.CONFIRM else None))
+    return True
+
+  def _run_direct_update(self, action):
+    if self._direct_update.available(action):
+      self._direct_update.submit(action)
+    else:
+      self._manual_onroad.message = self._direct_update.detail() or tr("That update is not available; try Download")
+
   def _confirm_direct_update(self, action):
+    if self._confirm_onroad(action, lambda: self._run_direct_update(action)):
+      return
     if not self._direct_update.available(action):
       return
     text = (tr("Restore the previous installed version and restart? Automatic downloads will be disabled.")
@@ -110,15 +132,17 @@ class SoftwareLayout(Widget):
                                      callback=lambda result: self._direct_update.submit(action) if result == DialogResult.CONFIRM else None))
 
   def _update_state(self):
+    self._manual_onroad.tick()
     self._direct_update.refresh()
+    onroad_manual = ui_state.is_onroad() and self._manual_onroad.pending is None
     for action, button in (("fast", self._fast_btn), ("rollback", self._rollback_btn)):
-      button.set_visible(ui_state.is_offroad())
-      button.action_item.set_enabled(self._direct_update.available(action))
+      button.set_visible(True)
+      button.action_item.set_enabled(onroad_manual or self._direct_update.available(action))
     detail = self._direct_update.detail()
     self._fast_btn.set_description(detail)
     self._fast_btn.action_item.set_value(tr("Use Download for full update") if "use a full validated update" in detail else detail)
     # Show/hide onroad warning
-    self._onroad_label.set_visible(ui_state.is_onroad())
+    self._onroad_label.set_visible(ui_state.is_onroad() or bool(self._manual_onroad.message))
 
     # Update current version and release notes
     current_desc = ui_state.params.get("UpdaterCurrentDescription") or ""
@@ -130,7 +154,7 @@ class SoftwareLayout(Widget):
     self._auto_updates_toggle.action_item.set_enabled(ui_state.is_offroad() and automatic is not None)
 
     # Update download button visibility and state
-    self._download_btn.set_visible(ui_state.is_offroad())
+    self._download_btn.set_visible(True)
 
     updater_state = ui_state.params.get("UpdaterState") or "idle"
     fast = ui_state.params.get('UpdaterFastState') or {}
@@ -180,7 +204,7 @@ class SoftwareLayout(Widget):
         self._waiting_for_updater = False
 
       # Only enable if we're not waiting for updater to flip out of idle
-      self._download_btn.action_item.set_enabled(not self._waiting_for_updater)
+      self._download_btn.action_item.set_enabled(not self._waiting_for_updater and self._manual_onroad.pending is None)
 
     # Update target branch button value
     current_branch = ui_state.params.get("UpdaterTargetBranch") or ""
@@ -189,7 +213,7 @@ class SoftwareLayout(Widget):
     self._branch_btn.action_item.set_enabled(ui_state.is_offroad() and bool(ui_state.params.get("UpdaterAvailableBranches")))
 
     # Update install button
-    self._install_btn.set_visible(ui_state.is_offroad() and update_available)
+    self._install_btn.set_visible(update_available)
     if update_available:
       new_desc = ui_state.params.get("UpdaterNewDescription") or ""
       new_release_notes = (ui_state.params.get("UpdaterNewReleaseNotes") or b"").decode("utf-8", "replace")
@@ -197,16 +221,24 @@ class SoftwareLayout(Widget):
       self._install_btn.action_item.set_value(new_desc)
       self._install_btn.set_description(new_release_notes)
       # Enable install button for testing (like Qt showEvent)
-      self._install_btn.action_item.set_enabled(True)
+      self._install_btn.action_item.set_enabled(self._manual_onroad.pending is None)
     else:
       self._install_btn.set_visible(False)
 
   def _on_download_update(self):
-    if not ui_state.is_offroad() or self._waiting_for_updater or not self._download_btn.action_item.enabled:
+    if self._waiting_for_updater or not self._download_btn.action_item.enabled:
+      return
+    check = self._download_btn.action_item.text == tr("CHECK")
+    if self._confirm_onroad("download", lambda: self._start_updater(check)):
+      return
+    self._start_updater(check)
+
+  def _start_updater(self, check: bool):
+    if not ui_state.is_offroad():
       return
     # Check if we should start checking or start downloading
     self._download_btn.action_item.set_enabled(False)
-    if self._download_btn.action_item.text == tr("CHECK"):
+    if check:
       # Start checking for updates
       self._waiting_for_updater = True
       self._waiting_start_ts = time.monotonic()
@@ -245,7 +277,9 @@ class SoftwareLayout(Widget):
     gui_app.push_widget(ConfirmDialog(text, tr("OK"), cancel_text="", rich=not bool(error)))
 
   def _on_install_update(self):
-    if not ui_state.is_offroad() or not ui_state.params.get_bool("UpdateAvailable"):
+    if not ui_state.params.get_bool("UpdateAvailable"):
+      return
+    if self._confirm_onroad("install", self._on_install_update):
       return
     # Trigger reboot to install update
     self._install_btn.action_item.set_enabled(False)
