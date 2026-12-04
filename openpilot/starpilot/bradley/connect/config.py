@@ -58,12 +58,16 @@ def forget() -> None:
 
 
 def normalize_server(text: str) -> str:
-  """'192.168.1.20', 'nas:8640', 'bc.tail1234.ts.net', 'https://bc.example' -> a base URL. Raises ValueError."""
+  """'192.168.1.20', 'nas:8640', 'bc.tail1234.ts.net', 'https://bc.example' -> a base URL. Raises ValueError.
+
+  A bare address gets http:// and the server's device port (8640); a bare *.ts.net name gets https:// (tailscale serve)."""
   text = (text or "").strip().rstrip("/")
   if not text or text.endswith(":"):  # also a bare "http://"
     raise ValueError("Enter the server's address")
   if "://" not in text:
-    text = "http://" + text
+    # a tailnet name sits behind `tailscale serve`, which publishes HTTPS (443) with a real certificate
+    host = urlsplit("//" + text).hostname or ""
+    text = ("https://" if host.endswith(".ts.net") else "http://") + text
   parts = urlsplit(text)
   if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment or parts.username:
     raise ValueError("That doesn't look like a server address")

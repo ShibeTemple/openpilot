@@ -17,7 +17,9 @@ def store(tmp_path, monkeypatch):
 @pytest.mark.parametrize("text, url", [
   ("192.168.1.20", "http://192.168.1.20:8640"),
   (" nas:9000/ ", "http://nas:9000"),
-  ("bradley-connect.tail1234.ts.net", "http://bradley-connect.tail1234.ts.net"),
+  ("bradley-connect.tail1234.ts.net", "https://bradley-connect.tail1234.ts.net"),
+  ("http://bradley-connect.tail1234.ts.net", "http://bradley-connect.tail1234.ts.net"),
+  ("bradley-connect:8640", "http://bradley-connect:8640"),
   ("https://connect.example.com/", "https://connect.example.com"),
   ("http://100.101.102.103", "http://100.101.102.103:8640"),
   ("[fd7a:115c:a1e0::1]", "http://[fd7a:115c:a1e0::1]:8640"),
