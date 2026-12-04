@@ -86,3 +86,31 @@ def test_pending_learned_reset(menu, monkeypatch):
   s = applied.status(onroad=True)
   assert (s.level, s.notes) == (applied.RESTART, ("learned tune reset",))
   assert applied.status(onroad=False).level == applied.NEXT_DRIVE
+
+
+def test_steerwatch_waits_for_this_drives_record(menu, monkeypatch):
+  """steerwatchd starts with the car, before card has fingerprinted: the file still holds the previous drive's tune."""
+  from openpilot.starpilot.bradley import steerwatchd
+  bradley.save(bradley.LATERAL_PROFILE, bradley.FROGPILOT)
+  applied.record_drive()  # the previous drive, on FrogPilot
+  menu["alive"] = False  # its card has exited
+  bradley.save(bradley.LATERAL_PROFILE, bradley.CLAUDE)
+  drive = steerwatchd.Drive(params=None)
+  assert drive.profile is None and not drive.settings_confirmed  # not labelled with the old record
+  applied.record_drive()  # this drive's card writes its record
+  menu["alive"] = True
+  drive.refresh_settings()
+  assert drive.profile == bradley.CLAUDE and drive.settings_confirmed
+  assert drive.baseline == bradley.profile_baseline(bradley.CLAUDE)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.MORETORE)  # a change mid-drive doesn't relabel it
+  drive.refresh_settings()
+  assert drive.profile == bradley.CLAUDE
+
+
+def test_steerwatch_falls_back_at_the_end_of_a_drive(menu):
+  from openpilot.starpilot.bradley import steerwatchd
+  menu["alive"] = False
+  bradley.save(bradley.LATERAL_PROFILE, bradley.CLAUDE)
+  drive = steerwatchd.Drive(params=None)
+  drive.refresh_settings(final=True)
+  assert drive.profile == bradley.CLAUDE and not drive.settings_confirmed

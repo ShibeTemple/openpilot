@@ -3,10 +3,11 @@
 Seven bubbles in the developer sidebar's style:
   DELAY, FRICTION, LAT ACCEL  the learned value, its tune's baseline, and a bar for how far it moved (±50% at the ends;
                               green within 10%, yellow 10-25%, red beyond)
-  LATE · OVERSHOOT            this drive's under- and over-steer corrections (starpilot/bradley/steerwatch.py)
-  SHARP · TAKEOVER            sudden catch-ups, and times you took the wheel
+  LATE / OVERSHOOT            this drive's under- and over-steer corrections (starpilot/bradley/steerwatch.py)
+  SHARP / TAKEOVER            sudden catch-ups, and times you took the wheel
   CLEAN CURVES                curves with none of the above
   TORQUE LIMIT                share of steering time the Mazda torque rate limit held openpilot's command back
+All text is ASCII: the column's bitmap fonts carry no other glyphs (a middle dot drew as '?').
 A bubble's border flashes for two seconds when it counts something. Toggle: Bradley's menu > Onroad Steering Column.
 
 Hooks (tag "Bradley's menu"): starpilot/ui/runtime_app.py narrows the road by reserved_width(); starpilot/ui/onroad.py
@@ -99,11 +100,11 @@ def bubbles(learned: dict, live: dict | None, profile: str) -> list[dict]:
 
   def learned_bubble(label, value, baseline, fmt, learned):
     if value is None:
-      return {"label": label, "value": "—", "detail": f"base {baseline:{fmt}}", "color": GREY, "bar": None}
+      return {"label": label, "value": "-", "detail": f"base {baseline:{fmt}}", "color": GREY, "bar": None}
     fraction = value / baseline - 1.0 if baseline else None
-    detail = f"base {baseline:{fmt}} · {fraction * 100:+.0f}%" if fraction is not None else f"base {baseline:{fmt}}"
+    detail = f"base {baseline:{fmt}}  {fraction * 100:+.0f}%" if fraction is not None else f"base {baseline:{fmt}}"
     if not learned:
-      detail = f"base {baseline:{fmt}} · learning"
+      detail = f"base {baseline:{fmt}}, learning"
     return {"label": label, "value": f"{value:{fmt}}", "detail": detail, "color": rl.WHITE,
             "bar": fraction if learned else None}
 
@@ -118,23 +119,23 @@ def bubbles(learned: dict, live: dict | None, profile: str) -> list[dict]:
   def pair(label, a, b, flash):
     ca, cb = counts.get(a), counts.get(b)
     if live is None:
-      return {"label": label, "value": "—", "detail": "waiting for a drive", "color": GREY, "bar": None, "flash": flash}
+      return {"label": label, "value": "-", "detail": "waiting for a drive", "color": GREY, "bar": None, "flash": flash}
     worst = max(ca or 0, cb or 0)
-    return {"label": label, "value": f"{ca or 0} · {cb or 0}", "detail": f"this drive · {steer_s / 60:.0f} min",
+    return {"label": label, "value": f"{ca or 0} / {cb or 0}", "detail": f"this drive, {steer_s / 60:.0f} min",
             "color": count_color(worst, steer_s), "bar": None, "flash": flash}
 
-  out.append(pair("LATE · OVERSHOOT", "late", "overshoot", ("late", "overshoot")))
-  out.append(pair("SHARP · TAKEOVER", "sharp", "override", ("sharp", "override")))
+  out.append(pair("LATE / OVERSHOOT", "late", "overshoot", ("late", "overshoot")))
+  out.append(pair("SHARP / TAKEOVER", "sharp", "override", ("sharp", "override")))
   clean, curves = (live or {}).get("clean_curves"), (live or {}).get("curves")
   if live is None or not curves:
-    out.append({"label": "CLEAN CURVES", "value": "—", "detail": "no curves yet" if live else "waiting for a drive",
+    out.append({"label": "CLEAN CURVES", "value": "-", "detail": "no curves yet" if live else "waiting for a drive",
                 "color": GREY, "bar": None})
   else:
     pct = 100.0 * clean / curves
     out.append({"label": "CLEAN CURVES", "value": f"{pct:.0f}%", "detail": f"{clean} of {curves} curves",
                 "color": GREEN if pct >= 80 else YELLOW if pct >= 60 else RED, "bar": None})
   limited = (live or {}).get("limited_pct")
-  out.append({"label": "TORQUE LIMIT", "value": "—" if limited is None else f"{limited:.0f}%",
+  out.append({"label": "TORQUE LIMIT", "value": "-" if limited is None else f"{limited:.0f}%",
               "detail": "of steering held back", "color": GREY if limited is None else rl.WHITE, "bar": None})
   return out
 

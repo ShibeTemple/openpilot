@@ -81,6 +81,16 @@ def _alive(pid) -> bool:
     return False
 
 
+def running_drive() -> dict | None:
+  """The settings record of the drive that is running now: written by the card process that is still alive.
+
+  card writes it only after fingerprinting, a few seconds after the car turns on. Until then the file still holds the
+  previous drive's record, so a reader that starts with the car (steerwatchd) must wait for this, not take the file.
+  """
+  drive = _read(DRIVE_PATH)
+  return drive if drive is not None and _alive(drive.get("pid")) else None
+
+
 def _long_mode(settings: dict) -> int:
   return 2 if settings.get(bradley.MRCC_ONLY) else 3 if settings.get(bradley.MRCC_SNG) else 0
 

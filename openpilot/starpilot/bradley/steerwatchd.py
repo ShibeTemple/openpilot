@@ -86,11 +86,12 @@ class Drive:
     self.watch = SteerWatch()
     self.started_wall = time.time()  # noqa: TID251 the server shows when the drive started
     self.started_mono = time.monotonic()
-    used = applied._read(applied.DRIVE_PATH) or {}
-    settings = bradley.load()
-    self.profile = used.get(bradley.LATERAL_PROFILE, settings[bradley.LATERAL_PROFILE])
-    self.settings = {k: used.get(k, settings[k]) for k in applied.DRIVE_KEYS}
-    self.baseline = bradley.profile_baseline(self.profile)
+    # which tune this drive runs: known once card has fingerprinted and recorded it (refresh_settings)
+    self.profile: str | None = None
+    self.settings: dict = {}
+    self.baseline: dict = {}
+    self.settings_confirmed = False
+    self.refresh_settings()
     self.learned_start: dict = {}
     self.learned_now: dict = {}
     self.first_mono_ns = None
@@ -98,6 +99,24 @@ class Drive:
     self.route = None
     self.written_route = None
     self.last_event_mono = None
+
+  def refresh_settings(self, final: bool = False) -> None:
+    """Take this drive's tune from the running card's record. The file on disk belongs to the previous drive until card
+    rewrites it, so reading it at start-up labelled drives with the tune before a change. At the end of a drive that
+    never confirmed one, fall back to the menu's current settings."""
+    if self.settings_confirmed:
+      return
+    from opendbc.car.mazda import bradley
+    from openpilot.starpilot.bradley import applied
+    used = applied.running_drive()
+    if used is None and not final:
+      return
+    settings = bradley.load()
+    used = used or {}
+    self.profile = used.get(bradley.LATERAL_PROFILE, settings[bradley.LATERAL_PROFILE])
+    self.settings = {k: used.get(k, settings[k]) for k in applied.DRIVE_KEYS}
+    self.baseline = bradley.profile_baseline(self.profile)
+    self.settings_confirmed = bool(used)
 
   def current_route(self) -> str | None:
     try:
@@ -183,6 +202,7 @@ def main() -> None:
     now = time.monotonic()
     if now - last_live >= LIVE_PERIOD:
       last_live = now
+      drive.refresh_settings()
       drive.learned_now = learned_snapshot(sm)
       if not drive.learned_start and drive.learned_now:
         drive.learned_start = dict(drive.learned_now)
@@ -190,7 +210,7 @@ def main() -> None:
         _write_json(SHM_PATH, drive.live())
       except OSError:
         cloudlog.exception("bradley steerwatch: live write failed")
-    if now - last_sidecar >= SIDECAR_PERIOD and drive.watch.summary.steer_s + drive.engaged_s > 0:
+    if now - last_sidecar >= SIDECAR_PERIOD and drive.watch.summary.steer_s + drive.engaged_s > 0 and drive.profile:
       last_sidecar = now
       try:
         drive.write_sidecar()
@@ -199,6 +219,7 @@ def main() -> None:
 
   try:
     drive.watch._flush_curves(force=True)
+    drive.refresh_settings(final=True)
     drive.learned_now = learned_snapshot(sm) or drive.learned_now
     if drive.engaged_s > 0 or any(drive.watch.summary.counts[k] for k in KINDS):
       drive.write_sidecar()
