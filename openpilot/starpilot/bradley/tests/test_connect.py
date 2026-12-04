@@ -83,3 +83,82 @@ def test_inventory(store, monkeypatch):
   assert [s["name"] for s in have["segments"]] == ["0000002a--5c3a2b1d1e--2", "0000002a--5c3a2b1d1e--10"]
   assert have["segments"][0]["files"] == {"qlog.zst": 10, "rlog.zst": 30, "qcamera.ts": 20, "fcamera.hevc": 40}
   assert list(have["sidecars"]) == ["0000002a--5c3a2b1d1e"]
+
+
+def _fake_socks_dns(answers: dict, seen: list):
+  """A SOCKS5 proxy that answers TCP DNS for 100.100.100.100:53 itself, like the comma's tailscaled."""
+  import socket
+  import struct
+  import threading
+  from openpilot.starpilot.bradley.connect import tailscale
+  server = socket.socket()
+  server.bind(("127.0.0.1", 0))
+  server.listen(4)
+
+  def handle(conn):
+    with conn:
+      conn.recv(3)
+      conn.sendall(b"\x05\x00")
+      req = conn.recv(10)
+      seen.append((socket.inet_ntoa(req[4:8]), struct.unpack(">H", req[8:10])[0]))
+      conn.sendall(b"\x05\x00\x00\x01" + bytes(4) + b"\x00\x00")
+      size = struct.unpack(">H", conn.recv(2))[0]
+      query = conn.recv(size)
+      qid = struct.unpack(">H", query[:2])[0]
+      end = query.index(b"\x00", 12) + 5
+      name = ".".join(p.decode() for p in _labels(query[12:end - 4]))
+      if name in answers:
+        cname = b"\xc0\x0c" + struct.pack(">HHIH", 5, 1, 60, 2) + b"\xc0\x0c"  # a CNAME first, as resolvers send
+        a = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + socket.inet_aton(answers[name])
+        reply = struct.pack(">HHHHHH", qid, 0x8180, 1, 2, 0, 0) + query[12:end] + cname + a
+      else:
+        reply = struct.pack(">HHHHHH", qid, 0x8183, 1, 0, 0, 0) + query[12:end]  # NXDOMAIN
+      conn.sendall(struct.pack(">H", len(reply)) + reply)
+
+  def serve():
+    while True:
+      try:
+        conn, _ = server.accept()
+      except OSError:
+        return
+      threading.Thread(target=handle, args=(conn,), daemon=True).start()
+
+  threading.Thread(target=serve, daemon=True).start()
+  return server, ("127.0.0.1", server.getsockname()[1]), tailscale
+
+
+def _labels(data: bytes):
+  i = 0
+  while data[i]:
+    yield data[i + 1:i + 1 + data[i]]
+    i += 1 + data[i]
+
+
+def test_names_only_the_tailnet_knows_resolve_through_tailscale(monkeypatch):
+  seen = []
+  server, addr, tailscale = _fake_socks_dns({"bradley-connect.comma.internal": "100.88.1.2"}, seen)
+  monkeypatch.setattr(tailscale, "SOCKS", addr)
+  try:
+    assert tailscale.resolve("bradley-connect.comma.internal") == "100.88.1.2"
+    assert seen == [("100.100.100.100", 53)]
+    assert tailscale.resolve("nothing.comma.internal") is None
+    assert tailscale.resolve("100.64.0.9") == "100.64.0.9"
+  finally:
+    server.close()
+
+
+def test_comma_internal_goes_through_tailscale_by_address(store, monkeypatch):
+  from openpilot.starpilot.bradley.connect import tailscale
+  monkeypatch.setattr(daemon, "_system_resolves", lambda host: False)  # the Wi-Fi's DNS doesn't know it
+  monkeypatch.setattr(tailscale, "resolve", lambda host: "100.88.1.2")
+  client = daemon.Client({"server": "https://bradley-connect.comma.internal", "token": "", "tailscale": True})
+  assert client.routes[0] is not None  # Tailscale first
+  assert client._base_for(client.routes[0]) == "https://100.88.1.2"
+  assert client._base_for(None) == "https://bradley-connect.comma.internal"
+  off = daemon.Client({"server": "https://bradley-connect.comma.internal", "token": "", "tailscale": False})
+  assert off.routes == [None]
+
+
+def test_tailscale_prefs_take_the_tailnets_dns_and_routes():
+  from openpilot.starpilot.bradley.connect import tailscale
+  assert tailscale.TAILNET_PREFS == ("--accept-dns=true", "--accept-routes=true")

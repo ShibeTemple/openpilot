@@ -39,15 +39,16 @@ The comma side is in `openpilot/starpilot/bradley/connect/`. It syncs on its own
 Wi-Fi that reaches the server, directly or through Tailscale on the comma. Ghost mode, which is on by default, keeps it
 off every comma.ai server.
 
-The server serves HTTPS at a name on your own network (`BC_HOSTNAME`, for example `bradley-connect.comma.internal`):
+The server serves HTTPS at a name on your tailnet (`BC_HOSTNAME`, for example `bradley-connect.comma.internal`):
 
 - **Certificate:** the one your infra admin issues. Until it exists, a self-signed one the server makes.
 - **Who gets in:** the web app asks for a password. Agent tokens need none.
 - **The comma:** it connects even over a certificate it can't verify. It pins the certificate it paired over. When
   the certificate changes, it pins the new one only after the server proves it holds the comma's token. DEVOPS.md has
-  the details.
+  the details. It reaches the tailnet through its own Tailscale, and looks up `comma.internal` names with Tailscale's
+  resolver.
 
-Tailscale (`tailscale serve`) is an optional second way in.
+The server joins the tailnet either through the Docker host or as its own node (`BC_TAILSCALE=1`).
 
 ## Running it
 

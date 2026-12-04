@@ -5,6 +5,10 @@ tailscaled runs in userspace mode (no /dev/net/tun, no extra container privilege
 TS_AUTHKEY_FILE (a Docker secret) or TS_AUTHKEY; later starts need none. Then `tailscale serve` publishes the web app at
 https://<TS_HOSTNAME>.<tailnet>.ts.net with a real certificate. Inbound tailnet connections also reach the device port
 (8640) on the node's 100.x address.
+
+With BC_HOSTNAME (HTTPS at a name like bradley-connect.comma.internal, pointed at this node's tailnet address) the node
+instead passes port 443 straight through to the server's own HTTPS listener (and 80 to its redirect), so whoever
+connects gets the server's certificate, the one the comma pins, and the web app's password applies.
 """
 # ruff: noqa: TID251  (the server stores wall-clock times)
 import json
@@ -21,7 +25,9 @@ TAILSCALE = shutil.which("tailscale") or "/usr/local/bin/tailscale"
 
 
 class Node:
-  def __init__(self, data_dir: str, hostname: str, ui_port: int, authkey_file: str = "", ui_host: str = "127.0.0.2"):
+  def __init__(self, data_dir: str, hostname: str, ui_port: int, authkey_file: str = "", ui_host: str = "127.0.0.2",
+               https_port: int = 0, http_port: int = 0):
+    self.https_port, self.http_port = https_port, http_port
     self.dir = os.path.join(data_dir, "tailscale")
     self.socket = os.path.join(self.dir, "tailscaled.sock")
     self.hostname = hostname
@@ -72,10 +78,21 @@ class Node:
       result = self._cli(*args, timeout=150)
       if result.returncode != 0:
         print(f"tailscale up: {result.stderr.strip()[-400:]}", flush=True)
-    result = self._cli("serve", "--bg", "--https=443", f"http://{self._target_host()}:{self.ui_port}")
-    if result.returncode != 0:
-      print(f"tailscale serve: {result.stderr.strip()[-400:]} (enable HTTPS certificates in the Tailscale admin " +
-            "console, DNS page)", flush=True)
+    for command in self.serve_commands():
+      result = self._cli(*command)
+      if result.returncode != 0:
+        hint = "" if self.https_port else " (enable HTTPS certificates in the Tailscale admin console, DNS page)"
+        print(f"tailscale {' '.join(command[:3])}: {result.stderr.strip()[-400:]}{hint}", flush=True)
+
+  def serve_commands(self) -> list[list[str]]:
+    commands = [["serve", "reset"]]  # this node's serve config is ours: start from nothing each time
+    if self.https_port:
+      commands.append(["serve", "--bg", "--tcp=443", f"tcp://127.0.0.1:{self.https_port}"])
+      if self.http_port:
+        commands.append(["serve", "--bg", "--tcp=80", f"tcp://127.0.0.1:{self.http_port}"])
+    else:
+      commands.append(["serve", "--bg", "--https=443", f"http://{self._target_host()}:{self.ui_port}"])
+    return commands
 
   def _record(self) -> None:
     status = self.status()

@@ -11,12 +11,15 @@ The server keeps track of what it has, so nothing is marked on the device and an
 """
 import hashlib
 import hmac
+import ipaddress
 import os
 import secrets
 import shutil
+import socket
 import ssl
 import time
 import warnings
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -31,6 +34,23 @@ IDLE_PERIOD = 60.0
 MAX_BACKOFF = 600.0
 USER_AGENT = "bradley-connect-device/1"
 TLS_PROOF_CONTEXT = "bradley-connect-tls-v1"  # tools/bradley_connect/bradley_connect/device_api.py
+
+
+def _is_ip(host: str) -> bool:
+  try:
+    ipaddress.ip_address(host)
+    return True
+  except ValueError:
+    return False
+
+
+def _system_resolves(host: str) -> bool:
+  if not host or _is_ip(host):
+    return True
+  try:
+    return bool(socket.getaddrinfo(host, None))
+  except (OSError, UnicodeError):
+    return False
 
 
 class ServerIdentityError(RuntimeError):
@@ -82,12 +102,30 @@ class Client:
     self.session = self._session(cfg.get("pin") or "", with_token=True)
     from openpilot.starpilot.bradley.connect import tailscale
     via_proxy = {"http": tailscale.PROXY, "https": tailscale.PROXY}
-    routes = [None, via_proxy]
-    if config.on_tailnet(self.base):
-      routes.reverse()
+    self._tailnet_base: str | None = None
     if not cfg.get("tailscale"):
-      routes = [None]
-    self.routes = routes
+      self.routes = [None]
+    elif config.on_tailnet(self.base) or not _system_resolves(urlsplit(self.base).hostname or ""):
+      self.routes = [via_proxy, None]  # a tailnet name, or one only the tailnet's DNS knows (comma.internal)
+    else:
+      self.routes = [None, via_proxy]
+
+  def _base_for(self, proxies) -> str:
+    """Through Tailscale, a name only the tailnet's DNS knows is looked up with Tailscale's resolver (the proxy can't:
+    tailscale.py) and the server is reached by its address. Certificates are pinned or proved, never checked by name,
+    so that changes nothing about trust."""
+    if proxies is None:
+      return self.base
+    if self._tailnet_base is None:
+      self._tailnet_base = self.base
+      parts = urlsplit(self.base)
+      host = parts.hostname or ""
+      if "." in host and not host.endswith(".ts.net") and not _is_ip(host):
+        from openpilot.starpilot.bradley.connect import tailscale
+        ip = tailscale.resolve(host)
+        if ip:
+          self._tailnet_base = parts._replace(netloc=ip + (f":{parts.port}" if parts.port else "")).geturl()
+    return self._tailnet_base
 
   def _session(self, pin: str, with_token: bool) -> requests.Session:
     session = requests.Session()
@@ -115,7 +153,7 @@ class Client:
           body.seek(0)
         with warnings.catch_warnings():
           warnings.simplefilter("ignore", InsecureRequestWarning)  # pinned or proved: not unchecked
-          response = session.request(method, self.base + path, proxies=proxies, timeout=timeout, **kwargs)
+          response = session.request(method, self._base_for(proxies) + path, proxies=proxies, timeout=timeout, **kwargs)
         if proxies is not self.routes[0]:  # use the route that worked first next time
           self.routes.remove(proxies)
           self.routes.insert(0, proxies)
@@ -225,7 +263,8 @@ def pair(server: str, code: str) -> dict:
       raise RuntimeError("That address answered, but it isn't Bradley Connect")
     return config.save(server=base, token=str(reply["token"]), device_id=str(reply["device_id"]), pin=pin,
                        server_name=str(reply.get("server_name") or ""), paired_at=int(time.time()))  # noqa: TID251 wall-clock
-  raise RuntimeError("Can't reach the server at " + " or ".join(candidates))
+  hint = "" if tailscale else " If it is only on your tailnet, turn on Tailscale on this screen first."
+  raise RuntimeError("Can't reach the server at " + " or ".join(candidates) + "." + hint)
 
 
 def log_root() -> str:
@@ -358,10 +397,15 @@ def main() -> None:
   status: dict = {"state": "idle", "message": "", "last_ok": 0.0, "sent": 0}
   next_try = 0.0
   backoff = IDLE_PERIOD
+  prefs_set, prefs_tried = False, -1e9
   while True:
     sm.update(2000)
     now = time.monotonic()
     cfg = config.load()
+    if cfg["tailscale"] and not prefs_set and now - prefs_tried > 60.0:
+      from openpilot.starpilot.bradley.connect import tailscale
+      prefs_tried = now
+      prefs_set = tailscale.apply_prefs()  # nodes signed in before the tailnet's DNS and routes were accepted
     if not config.paired(cfg):
       config.write_status(state="unpaired", message="not set up")
       time.sleep(5)

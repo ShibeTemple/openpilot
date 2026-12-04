@@ -6,8 +6,9 @@ Read [README.md](README.md) for what the app does.
 The result:
 
 - **One container**, capped at 512 MB of RAM. It holds the web app and a worker process.
-- **HTTPS at a name on the internal network**, `https://bradley-connect.comma.internal` in this guide. Any name
-  works, including `comma.internal` itself; set it in `BC_HOSTNAME`.
+- **HTTPS at a name on the tailnet**, `https://bradley-connect.comma.internal` in this guide. `comma.internal` exists
+  only on the tailnet, so everything that uses Bradley Connect (browsers, the comma, agents) reaches it over Tailscale.
+  Any name works, including `comma.internal` itself; set it in `BC_HOSTNAME`.
   - The web app and the comma both use it.
   - The web app asks for a password.
   - The certificate comes from the infra admin. Until it exists, or if it can't be used, the container serves a
@@ -16,7 +17,10 @@ The result:
 - **One volume, `/data`**, holding the drives, the SQLite database, the web app's password and the self-signed
   certificate.
 
-Tailscale is optional, and [the last section](#optional-tailscale) covers it.
+There are two ways to put it on the tailnet; step 4 shows both:
+
+- **A. The Docker host is on the tailnet:** publish the container's ports on the host.
+- **B. The container is its own tailnet node** (`BC_TAILSCALE=1`): the host needs no Tailscale.
 
 ## 1. What the host needs
 
@@ -46,17 +50,23 @@ At run time the container needs no internet access.
 - **Disk:** plan on about 25 GB per 10 hours of driving with full logs on (the default), or about 4 GB without them.
 - **CPU:** the worker uses one core in bursts after each sync.
 
-**On the network:**
+**On the tailnet** (Tailscale admin console):
 
-- **A DNS record:** `bradley-connect.comma.internal`, pointing at the host's LAN address, in the internal DNS.
-  - The comma uses whatever DNS its Wi-Fi network hands out. If that DNS can't resolve the name, pair the comma with
-    `https://<host LAN IP>` instead. The comma doesn't check the name, as explained in
-    [How the comma trusts the certificate](#how-the-comma-trusts-the-certificate).
-- **Ports 443 and 80** free on the host, or other ports you map instead (see step 4).
-  - **No TLS-terminating proxy in front of 443.** The container must terminate TLS itself, because the comma checks
-    the certificate the server itself serves.
-  - If the host already runs a reverse proxy on 443, either pass this name through at the TCP level (SNI
-    passthrough), or publish the container on another port and pair the comma with `https://<name>:<port>`.
+- **A DNS record:** `bradley-connect.comma.internal`, pointing at the server's tailnet address:
+  - **Shape A:** the host's `100.x` address.
+  - **Shape B:** the container node's `100.x` address:
+    `docker exec bradley-connect tailscale --socket=/data/tailscale/tailscaled.sock ip -4`.
+  - **Or:** a subnet address, if the host sits behind a subnet router.
+
+  The record lives in the DNS server that answers for `comma.internal`, set as a split-DNS nameserver for
+  `comma.internal` on the DNS page.
+- **Access controls:** if the policy restricts traffic, let the owner's devices and the comma reach the server on TCP
+  443 (and 80 for the redirect). The comma also needs the `comma.internal` nameserver on port 53.
+- **A subnet router, if used:** its routes must be approved.
+- **No TLS-terminating proxy in front of 443.** The container must terminate TLS itself, because the comma checks the
+  certificate the server itself serves. If something else already holds 443:
+  - pass this name through at the TCP level (SNI passthrough); or
+  - publish the container on another port and pair the comma with `https://<name>:<port>`.
 
 ## 2. Build the image
 
@@ -94,7 +104,10 @@ restart.
 
 ## 4. Deploy the stack in Portainer
 
-Go to **Stacks › Add stack › Web editor**, name the stack `bradley-connect` and paste this:
+Go to **Stacks › Add stack › Web editor**, name the stack `bradley-connect` and paste one of these.
+
+**Shape A: the Docker host is on the tailnet.** Bind the ports to the host's tailnet address (`100.x.y.z` below) so
+they aren't on the LAN too:
 
 ```yaml
 services:
@@ -108,8 +121,8 @@ services:
       BC_TLS_CERT: /certs/tls.crt
       BC_TLS_KEY: /certs/tls.key
     ports:
-      - "443:8443"
-      - "80:8080"
+      - "100.x.y.z:443:8443"
+      - "100.x.y.z:80:8080"
     volumes:
       - bradley-connect-data:/data
       - /opt/bradley-connect/certs:/certs:ro
@@ -117,10 +130,49 @@ volumes:
   bradley-connect-data:
 ```
 
+Binding to the tailnet address needs Tailscale up on the host before Docker starts the stack, which is the usual
+order at boot. `restart: unless-stopped` retries otherwise.
+
+**Shape B: the container is its own tailnet node.** No ports are published. The node passes 443 and 80 straight
+through to the server, so the comma and browsers get the server's own certificate.
+
+Before deploying, in the Tailscale admin console:
+
+- **Auth key:** generate a one-off, pre-approved auth key (Settings › Keys). Put it in
+  `/opt/bradley-connect/ts_authkey`, mode 600, owned by uid 10001. Delete it after the first start: the node's
+  identity then lives in `/data/tailscale`.
+- **Key expiry:** after the first start, turn it off for the node (Machines › bradley-connect).
+
+```yaml
+services:
+  bradley-connect:
+    image: bradley-connect:1.1.0
+    container_name: bradley-connect
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      BC_HOSTNAME: bradley-connect.comma.internal
+      BC_TLS_CERT: /certs/tls.crt
+      BC_TLS_KEY: /certs/tls.key
+      BC_TAILSCALE: "1"
+      TS_HOSTNAME: bradley-connect
+      TS_AUTHKEY_FILE: /run/secrets/ts_authkey
+    volumes:
+      - bradley-connect-data:/data
+      - /opt/bradley-connect/certs:/certs:ro
+    secrets:
+      - ts_authkey
+volumes:
+  bradley-connect-data:
+secrets:
+  ts_authkey:
+    file: /opt/bradley-connect/ts_authkey
+```
+
 - **Ports:**
   - **8443 (HTTPS):** carries the web app and the comma.
   - **8080:** only redirects to `https://<BC_HOSTNAME>`.
-  - **8640:** a plain-HTTP device port. Publish it (`"8640:8640"`) only for a comma that can't reach 443.
+  - **8640:** a plain-HTTP device port. Not needed: the comma uses 443.
 - **The web app's password:**
   - **By default:** the container makes one on first start and keeps it in `/data/web_password`.
   - **To choose it:** put it in a file, mount the file, and set `BC_PASSWORD_FILE` to its path inside the container.
@@ -162,18 +214,26 @@ What to check when something fails:
 | --- | --- |
 | The browser warns about the certificate | It is self-signed (look in Settings › Server for why), or the browser doesn't trust the internal CA. |
 | **Settings › Server** says "new file not loaded" | The replacement pair can't be used. The message says why. |
-| The name doesn't resolve | Check the DNS record, and that the client uses the internal DNS. |
+| The name doesn't resolve | Check the record and the split-DNS nameserver for `comma.internal`, and that the client is on the tailnet and uses Tailscale's DNS. |
 | The comma says "could not prove it is your server" | A different server or a proxy answers at that address, or the data volume was replaced. Pair again. |
 
 ## 7. Pair the comma
 
 The owner does this from the car.
 
-1. In the web app, open **Devices › Add device**. It shows a 6-character code, valid for ten minutes.
-2. On the comma, open **Settings › Network › Advanced** and tap **SET UP** next to Bradley Connect.
-3. Enter `bradley-connect.comma.internal`. A bare name is tried over `https://` first, then over
-   `http://<name>:8640`. If the name doesn't resolve on the comma's Wi-Fi, enter `https://<host LAN IP>`.
+1. On the comma, open **Settings › Network › Advanced**. Install and turn on **Tailscale**, then sign the comma in
+   with the QR code. The server is only on the tailnet, so this comes first.
+2. In the web app, open **Devices › Add device**. It shows a 6-character code, valid for ten minutes.
+3. On the comma, tap **SET UP** next to Bradley Connect and enter `bradley-connect.comma.internal`.
 4. Type the code. The web app notices the pairing by itself.
+
+How the comma reaches a tailnet-only name:
+
+- **Its Tailscale runs in userspace mode,** and only Bradley Connect uses it. It accepts the tailnet's DNS settings
+  and subnet routes, which changes nothing else on the comma.
+- **Name lookup:** the comma looks up `comma.internal` names through Tailscale's resolver (`100.100.100.100`), then
+  connects to that address through Tailscale.
+- **Fallback:** if the lookup fails, pair with `https://<server's 100.x address>` instead.
 
 From then on the comma syncs whenever the car is off and the server is reachable. **SYNC** on the same screen syncs
 right away. **Ghost mode** (same screen, on by default) keeps the comma away from every comma.ai server.
@@ -206,8 +266,8 @@ starts with `bca_`.
   - Send `Authorization: Bearer <token>` to `https://bradley-connect.comma.internal`. A token needs no password.
   - The README lists the calls. The most useful one is `GET /api/v1/download?kind=claude&recent=7d`.
 - **Certificates:** pass `--cacert` with the internal CA (or `-k` while the certificate is self-signed).
-- **Who can use it:** only something on the internal network. A cloud Claude Code session cannot reach it. The owner
-  downloads the zip from the web app and uploads it to the chat instead.
+- **Who can use it:** only something on the tailnet. A cloud Claude Code session cannot reach it. The owner downloads
+  the zip from the web app and uploads it to the chat instead.
 - **Storage:** keep the token in a secret store, never in git.
 
 ## Configuration
@@ -223,7 +283,7 @@ Everything is an environment variable:
 | `BC_HTTP_PORT` | `8080` | Redirects to `https://<BC_HOSTNAME>`. `0` turns it off. |
 | `BC_PASSWORD_FILE` | | The web app's password, in a file. Empty: one is made and kept in `<BC_DATA>/web_password`. |
 | `BC_ADDRESSES` | | Extra comma-separated addresses shown on the pairing screen (`BC_HOSTNAME` is always first). |
-| `BC_TAILSCALE` | `0` | Run the embedded Tailscale node and publish the web app with `tailscale serve`. |
+| `BC_TAILSCALE` | `0` | Run the container as its own tailnet node (shape B). With `BC_HOSTNAME` it passes 443 and 80 through to the server; without, it publishes the web app at its ts.net name with `tailscale serve`. |
 | `TS_HOSTNAME` | `bradley-connect` | The node's tailnet name. |
 | `TS_AUTHKEY_FILE` / `TS_AUTHKEY` | | Auth key for the first sign-in. Prefer the file. |
 | `BC_ALLOWED_USERS` | | Tailscale logins allowed in the web app on the tailnet. Empty: anyone on the tailnet. Not used on the HTTPS listener, which uses the password. |
@@ -256,30 +316,11 @@ whole-library zips downloading at once:
 - **Updating:** pull the branch, rebuild the image with a new tag, change the tag in the stack and redeploy. Data,
   pairing and the comma's pinned certificate carry over.
 
-## Optional: Tailscale
+## Without a name: the ts.net address
 
-The container can also join a tailnet and publish the web app there with `tailscale serve`, with a real certificate.
-This works alongside the HTTPS name or instead of it. Add to the stack:
+With `BC_TAILSCALE=1` and no `BC_HOSTNAME`, the container node publishes the web app at
+`https://bradley-connect.<tailnet>.ts.net` with `tailscale serve` and a certificate from Tailscale:
 
-```yaml
-    environment:
-      BC_TAILSCALE: "1"
-      TS_HOSTNAME: bradley-connect
-      TS_AUTHKEY_FILE: /run/secrets/ts_authkey
-      # BC_ALLOWED_USERS: "owner@example.com"
-    secrets:
-      - ts_authkey
-secrets:
-  ts_authkey:
-    file: /opt/bradley-connect/ts_authkey
-```
-
-In the Tailscale admin console:
-
-- **DNS page:** turn on MagicDNS and HTTPS certificates.
-- **Auth key:** generate a one-off, pre-approved auth key and put it in `/opt/bradley-connect/ts_authkey` (mode 600,
-  owned by uid 10001). Delete it after the first start: the node's identity then lives in `/data/tailscale`.
-- **Key expiry:** turn it off for the node.
-
-On the tailnet, the web app uses Tailscale logins (`BC_ALLOWED_USERS`) instead of the password. A comma with
-Tailscale pairs with `bradley-connect.<tailnet>.ts.net`.
+- **Turn on first:** MagicDNS and HTTPS certificates (admin console, DNS page).
+- **Who gets in:** Tailscale logins (`BC_ALLOWED_USERS`) control access instead of the password.
+- **Pairing:** a comma with Tailscale pairs with `bradley-connect.<tailnet>.ts.net`.

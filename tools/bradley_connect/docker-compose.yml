@@ -1,4 +1,5 @@
-# Bradley Connect as a Portainer stack, at a name on your own network. DEVOPS.md walks through it.
+# Bradley Connect as a Portainer stack, at a name on your tailnet, with the Docker host on the tailnet (DEVOPS.md shape A;
+# shape B, the container as its own tailnet node, is in DEVOPS.md too).
 services:
   bradley-connect:
     image: bradley-connect:1.1.0
@@ -7,15 +8,15 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     environment:
-      BC_HOSTNAME: bradley-connect.comma.internal   # the name; your internal DNS points it at this host
+      BC_HOSTNAME: bradley-connect.comma.internal   # the name; the tailnet's DNS points it at this host's 100.x address
       BC_TLS_CERT: /certs/tls.crt                   # from your infra admin: the certificate, then its chain (PEM)
       BC_TLS_KEY: /certs/tls.key                    # and its private key (PEM), readable by uid 10001
       # Until both files exist (or if they can't be used) the server makes and serves a self-signed certificate.
       # The web app's password: by default one is made on first start and kept in /data/web_password.
       # BC_PASSWORD_FILE: /run/secrets/bc_password
     ports:
-      - "443:8443"     # HTTPS: the web app (password) and the comma
-      - "80:8080"      # redirects to https://bradley-connect.comma.internal
+      - "100.x.y.z:443:8443"   # HTTPS on the host's tailnet address: the web app (password) and the comma
+      - "100.x.y.z:80:8080"    # redirects to https://bradley-connect.comma.internal
       # - "8640:8640"  # plain-HTTP device port, only for a comma that can't reach 443
     volumes:
       - bradley-connect-data:/data

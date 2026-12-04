@@ -102,7 +102,9 @@ def main() -> None:
   node = None
   if settings.tailscale:
     from bradley_connect.tailscale import Node
-    node = Node(settings.data_dir, settings.ts_hostname, settings.ui_port, settings.ts_authkey_file, settings.ui_host)
+    node = Node(settings.data_dir, settings.ts_hostname, settings.ui_port, settings.ts_authkey_file, settings.ui_host,
+                https_port=settings.https_port if settings.hostname else 0,
+                http_port=settings.http_port if settings.hostname else 0)
     threads.append(threading.Thread(target=node.run, daemon=True))
   for t in threads:
     t.start()

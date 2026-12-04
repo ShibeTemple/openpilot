@@ -6,16 +6,27 @@ Everything lives in /data/tailscale, which survives OS updates; the read-only sy
 tailscaled runs with --tun=userspace-networking: no kernel tunnel, and no route or DNS changes for the rest of the
 system. Programs reach the tailnet only through its proxy on 127.0.0.1:1055 (HTTP and SOCKS5), which Bradley Connect
 uses. From the tailnet, SSH to the device's Tailscale address reaches its sshd.
+
+Names that only the tailnet knows (bradley-connect.comma.internal, served by a DNS server on the tailnet): the proxy
+itself only resolves tailnet addresses and MagicDNS names, and sends anything else to the system's DNS. So resolve()
+asks Tailscale's own resolver (100.100.100.100, over TCP through the SOCKS5 proxy), which follows the tailnet's DNS
+settings when accept-dns is on. In userspace mode accept-dns and accept-routes change nothing for the rest of the
+system: no resolv.conf, no routes (tailscaled installs no OS DNS configurator in this mode). They only shape what the
+proxy can reach: names from the tailnet's DNS, and subnets behind a subnet router.
 Sign-in: the device shows Tailscale's login link as a QR code; open it on your phone and approve the device.
 
 Hooks (tag "Bradley's menu"): system/manager/process_config.py runs tailscaled.main() as bradley_tailscaled while
 should_run() is true; selfdrive/ui/layouts/settings/bradley_network.py has the Network > Advanced rows.
 """
 import hashlib
+import ipaddress
 import json
 import os
 import platform
+import secrets
 import shutil
+import socket
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -26,6 +37,9 @@ from openpilot.starpilot.bradley.connect import config
 
 PROXY = "http://127.0.0.1:1055"
 PROXY_LISTEN = "127.0.0.1:1055"
+SOCKS = ("127.0.0.1", 1055)
+TAILSCALE_DNS = "100.100.100.100"
+TAILNET_PREFS = ("--accept-dns=true", "--accept-routes=true")  # see the module docstring
 PACKAGES = "https://pkgs.tailscale.com/stable/"
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 
@@ -113,8 +127,105 @@ def hostname() -> str:
 def login() -> None:
   """Start `tailscale up`; it waits for the browser approval, and status() shows its login link meanwhile."""
   subprocess.Popen([binary("tailscale"), f"--socket={socket_path()}", "up", f"--hostname={hostname()}",
-                    "--accept-dns=false", "--accept-routes=false", "--timeout=600s"],
+                    *TAILNET_PREFS, "--timeout=600s"],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def apply_prefs() -> bool:
+  """For a device signed in before TAILNET_PREFS: set them on the running node. True once they are set."""
+  try:
+    return _cli("set", *TAILNET_PREFS, timeout=10.0).returncode == 0
+  except (OSError, subprocess.TimeoutExpired):
+    return False
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+  data = b""
+  while len(data) < n:
+    chunk = sock.recv(n - len(data))
+    if not chunk:
+      raise OSError("connection closed")
+    data += chunk
+  return data
+
+
+def _socks_connect(host: str, port: int, timeout: float) -> socket.socket:
+  sock = socket.create_connection(SOCKS, timeout=timeout)
+  try:
+    sock.sendall(b"\x05\x01\x00")  # SOCKS5, no authentication
+    if _recv_exact(sock, 2) != b"\x05\x00":
+      raise OSError("SOCKS5 proxy refused")
+    sock.sendall(b"\x05\x01\x00\x01" + socket.inet_aton(host) + struct.pack(">H", port))
+    head = _recv_exact(sock, 4)
+    if head[1] != 0:
+      raise OSError(f"SOCKS5 connect failed ({head[1]})")
+    if head[3] == 1:
+      bound = 4
+    elif head[3] == 4:
+      bound = 16
+    elif head[3] == 3:
+      bound = _recv_exact(sock, 1)[0]
+    else:
+      raise OSError("SOCKS5 reply not understood")
+    _recv_exact(sock, bound + 2)  # the proxy's bound address and port
+    return sock
+  except BaseException:
+    sock.close()
+    raise
+
+
+def dns_query(name: str) -> tuple[int, bytes]:
+  qid = secrets.randbits(16)
+  labels = b"".join(bytes([len(p)]) + p.encode("idna") for p in name.rstrip(".").split("."))
+  return qid, struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + labels + b"\x00" + struct.pack(">HH", 1, 1)
+
+
+def _skip_name(msg: bytes, i: int) -> int:
+  while True:
+    length = msg[i]
+    if length == 0:
+      return i + 1
+    if length & 0xC0 == 0xC0:
+      return i + 2
+    i += 1 + length
+
+
+def dns_answer(msg: bytes, qid: int) -> str | None:
+  """The first A record in a DNS reply (CNAMEs before it are followed by the server's own answer section)."""
+  if len(msg) < 12:
+    return None
+  rid, flags, qd, an = struct.unpack(">HHHH", msg[:8])
+  if rid != qid or flags & 0x000F:  # wrong reply, or an error (NXDOMAIN, SERVFAIL, ...)
+    return None
+  i = 12
+  for _ in range(qd):
+    i = _skip_name(msg, i) + 4
+  for _ in range(an):
+    i = _skip_name(msg, i)
+    rtype, rclass, _ttl, length = struct.unpack(">HHIH", msg[i:i + 10])
+    i += 10
+    if rtype == 1 and rclass == 1 and length == 4:
+      return socket.inet_ntoa(msg[i:i + 4])
+    i += length
+  return None
+
+
+def resolve(name: str, timeout: float = 5.0) -> str | None:
+  """An IPv4 address for name from Tailscale's resolver (the tailnet's DNS settings), or None."""
+  try:
+    ipaddress.ip_address(name)
+    return name
+  except ValueError:
+    pass
+  try:
+    qid, query = dns_query(name)
+    with _socks_connect(TAILSCALE_DNS, 53, timeout) as sock:
+      sock.settimeout(timeout)
+      sock.sendall(struct.pack(">H", len(query)) + query)
+      size = struct.unpack(">H", _recv_exact(sock, 2))[0]
+      return dns_answer(_recv_exact(sock, size), qid)
+  except (OSError, ValueError, IndexError, struct.error, UnicodeError):
+    return None
 
 
 def logout() -> None:

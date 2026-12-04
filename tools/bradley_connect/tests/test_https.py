@@ -218,3 +218,12 @@ def test_bare_name_tries_https_then_the_device_port(comma, monkeypatch):
   with pytest.raises(RuntimeError, match="Can't reach"):
     comma.daemon.pair(HOST, "ABC123")
   assert tried == [f"https://{HOST}", f"http://{HOST}:8640"]
+
+
+def test_embedded_tailscale_passes_https_through_when_a_name_is_set(tmp_path):
+  from bradley_connect.tailscale import Node
+  plain = Node(str(tmp_path), "bradley-connect", 8641, ui_host="127.0.0.2")
+  assert plain.serve_commands()[-1] == ["serve", "--bg", "--https=443", "http://127.0.0.2:8641"]
+  named = Node(str(tmp_path), "bradley-connect", 8641, ui_host="127.0.0.2", https_port=8443, http_port=8080)
+  assert named.serve_commands() == [["serve", "reset"], ["serve", "--bg", "--tcp=443", "tcp://127.0.0.1:8443"],
+                                    ["serve", "--bg", "--tcp=80", "tcp://127.0.0.1:8080"]]
