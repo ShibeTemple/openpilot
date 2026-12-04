@@ -1,28 +1,25 @@
-# Bradley Connect as a Portainer stack. DEVOPS.md walks through it.
+# Bradley Connect as a Portainer stack, at a name on your own network. DEVOPS.md walks through it.
 services:
   bradley-connect:
-    image: bradley-connect:1.0.0
+    image: bradley-connect:1.1.0
     build: .
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
     environment:
-      BC_TAILSCALE: "1"                 # the web app lives only on your tailnet, at https://bradley-connect.<tailnet>.ts.net
-      TS_HOSTNAME: bradley-connect
-      TS_AUTHKEY_FILE: /run/secrets/ts_authkey
-      # Addresses shown on the pairing screen, comma separated. Put the LAN one second.
-      BC_ADDRESSES: "bradley-connect.example-tailnet.ts.net,http://192.168.1.20:8640"
-      # BC_ALLOWED_USERS: "you@example.com"   # Tailscale logins allowed to use the web app; empty: anyone on the tailnet
+      BC_HOSTNAME: bradley-connect.comma.internal   # the name; your internal DNS points it at this host
+      BC_TLS_CERT: /certs/tls.crt                   # from your infra admin: the certificate, then its chain (PEM)
+      BC_TLS_KEY: /certs/tls.key                    # and its private key (PEM), readable by uid 10001
+      # Until both files exist (or if they can't be used) the server makes and serves a self-signed certificate.
+      # The web app's password: by default one is made on first start and kept in /data/web_password.
+      # BC_PASSWORD_FILE: /run/secrets/bc_password
     ports:
-      - "8640:8640"                     # devices on the LAN (pairing and uploads only; every call needs a device token)
+      - "443:8443"     # HTTPS: the web app (password) and the comma
+      - "80:8080"      # redirects to https://bradley-connect.comma.internal
+      # - "8640:8640"  # plain-HTTP device port, only for a comma that can't reach 443
     volumes:
       - bradley-connect-data:/data
-    secrets:
-      - ts_authkey
+      - /opt/bradley-connect/certs:/certs:ro
 
 volumes:
   bradley-connect-data:
-
-secrets:
-  ts_authkey:
-    file: ./ts_authkey                  # a one-line file holding a Tailscale auth key; never commit it

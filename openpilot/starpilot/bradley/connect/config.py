@@ -14,7 +14,8 @@ DEFAULT_PORT = 8640
 ROOT = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
 STATUS_PATH = os.path.join(ROOT, "bradley_connect_status.json")
 SYNC_NOW_PATH = os.path.join(ROOT, "bradley_connect_sync_now")
-DEFAULTS = {"server": "", "device_id": "", "token": "", "server_name": "", "paired_at": 0, "tailscale": False}
+# pin: SHA-256 of the server certificate this device trusts when nothing else vouches for it (see daemon.Client)
+DEFAULTS = {"server": "", "device_id": "", "token": "", "server_name": "", "paired_at": 0, "tailscale": False, "pin": ""}
 
 
 def path() -> str:
@@ -54,26 +55,54 @@ def paired(value: dict | None = None) -> bool:
 
 
 def forget() -> None:
-  save(server="", device_id="", token="", server_name="", paired_at=0)
+  save(server="", device_id="", token="", server_name="", paired_at=0, pin="")
 
 
-def normalize_server(text: str) -> str:
-  """'192.168.1.20', 'nas:8640', 'bc.tail1234.ts.net', 'https://bc.example' -> a base URL. Raises ValueError.
+def server_candidates(text: str) -> list[str]:
+  """What to try, in order, for what was typed. Raises ValueError.
 
-  A bare address gets http:// and the server's device port (8640); a bare *.ts.net name gets https:// (tailscale serve)."""
+  'https://x' / 'http://x'       -> as typed
+  'nas:9000', '192.168.1.20'     -> http:// and the server's device port (8640) unless a port is given
+  'bc.tail1234.ts.net'           -> https:// (tailscale serve)
+  'bradley-connect.comma.internal' (any dotted name, no port) -> https:// first, then http://<name>:8640
+  """
   text = (text or "").strip().rstrip("/")
   if not text or text.endswith(":"):  # also a bare "http://"
     raise ValueError("Enter the server's address")
-  if "://" not in text:
-    # a tailnet name sits behind `tailscale serve`, which publishes HTTPS (443) with a real certificate
-    host = urlsplit("//" + text).hostname or ""
-    text = ("https://" if host.endswith(".ts.net") else "http://") + text
+  if "://" in text:
+    return [_normalize(text)]
+  parts = urlsplit("//" + text)
+  try:
+    host, port = parts.hostname or "", parts.port
+  except ValueError as e:
+    raise ValueError("That doesn't look like a server address") from e
+  if host.endswith(".ts.net"):
+    return [_normalize("https://" + text)]
+  try:
+    ipaddress.ip_address(host)
+    is_name = False
+  except ValueError:
+    is_name = "." in host
+  if is_name and port is None and not parts.path:
+    return [_normalize("https://" + text), _normalize("http://" + text)]
+  return [_normalize("http://" + text)]
+
+
+def normalize_server(text: str) -> str:
+  """The first address server_candidates would try. Raises ValueError."""
+  return server_candidates(text)[0]
+
+
+def _normalize(text: str) -> str:
   parts = urlsplit(text)
+  try:
+    port = parts.port
+  except ValueError as e:
+    raise ValueError("That doesn't look like a server address") from e
   if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment or parts.username:
     raise ValueError("That doesn't look like a server address")
   if not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]+", parts.netloc):
     raise ValueError("That doesn't look like a server address")
-  port = parts.port
   if port is None and parts.scheme == "http" and not parts.hostname.endswith(".ts.net"):
     port = DEFAULT_PORT  # the server's own port; a tailnet name usually sits behind tailscale serve on 80/443
   netloc = parts.hostname if ":" not in parts.hostname else f"[{parts.hostname}]"

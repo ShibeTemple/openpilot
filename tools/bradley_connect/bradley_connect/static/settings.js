@@ -118,14 +118,29 @@ export async function render(main, params, shell) {
 
   // ---- server -----------------------------------------------------------------------------------------------------------------------
   const ts = s.tailscale || null;
+  const tl = s.https || null;
+  const certText = !tl ? '' : tl.source === 'issued' ? `Issued, from ${tl.cert_path}`
+    : `Self-signed, made by this server (${tl.reason || 'no issued certificate'}). Browsers warn; the comma connects anyway.`;
+  const certProblems = tl ? [...(tl.problems || []), ...(tl.pending_error ? [`new file not loaded: ${tl.pending_error}`] : [])] : [];
+  const signOut = async () => {
+    try { await fetch('/logout', { method: 'POST', credentials: 'same-origin' }); } catch { /* signed out below anyway */ }
+    location.href = '/login';
+  };
   const server = panel('Server',
     h('dl', { class: 'kv' },
       h('dt', null, 'Version'), h('dd', null, s.version),
+      tl ? [h('dt', null, 'Address'), h('dd', null, `https://${tl.hostname}`),
+        h('dt', null, 'Certificate'), h('dd', null, certText),
+        tl.not_after ? [h('dt', null, 'Valid until'), h('dd', null, new Date(tl.not_after * 1000).toLocaleDateString())] : null,
+        certProblems.length ? [h('dt', null, 'Problems'), h('dd', { style: { color: 'var(--warn)' } }, certProblems.join('; '))] : null,
+        h('dt', null, 'SHA-256'), h('dd', { class: 'mono', style: { wordBreak: 'break-all', fontSize: '12px' } }, tl.fingerprint || '')] : null,
       h('dt', null, 'Tailscale'), h('dd', null, ts ? `${ts.state || 'unknown'}${ts.name ? ` · ${ts.name}` : ''}` : 'Not used'),
       ts && ts.auth_url && /^https:\/\//.test(ts.auth_url) ? [h('dt', null, 'Sign-in'),
         h('dd', null, h('a', { href: ts.auth_url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--accent)' } }, 'Approve this server on your tailnet'))] : null,
       h('dt', null, 'Device port'), h('dd', null, String(s.device_port)),
-      h('dt', null, 'Allowed users'), h('dd', null, (s.allowed_users || []).length ? s.allowed_users.join(', ') : 'Anyone on the tailnet')),
+      h('dt', null, 'Allowed users'), h('dd', null, s.signed_in ? 'Anyone with the password'
+        : (s.allowed_users || []).length ? s.allowed_users.join(', ') : 'Anyone on the tailnet')),
+    s.signed_in ? h('div', { class: 'row-btns' }, h('button', { class: 'btn', onclick: signOut }, 'Sign out')) : null,
     h('div', { style: { marginTop: '14px' } }, h('div', { class: 'muted', style: { fontSize: '13px', marginBottom: '6px' } }, 'Addresses the comma can use'),
       h('div', { class: 'stack' }, (s.addresses || []).length ? s.addresses.map((a) => h('div', { class: 'copyline' }, h('div', { class: 'code' }, a),
         h('button', { class: 'btn small icon', 'aria-label': `Copy ${a}`, onclick: () => copyText(a, 'Address copied') }, icon('copy'))))

@@ -39,6 +39,16 @@ The comma side is in `openpilot/starpilot/bradley/connect/`. It syncs on its own
 Wi-Fi that reaches the server, directly or through Tailscale on the comma. Ghost mode, which is on by default, keeps it
 off every comma.ai server.
 
+The server serves HTTPS at a name on your own network (`BC_HOSTNAME`, for example `bradley-connect.comma.internal`):
+
+- **Certificate:** the one your infra admin issues. Until it exists, a self-signed one the server makes.
+- **Who gets in:** the web app asks for a password. Agent tokens need none.
+- **The comma:** it connects even over a certificate it can't verify. It pins the certificate it paired over. When
+  the certificate changes, it pins the new one only after the server proves it holds the comma's token. DEVOPS.md has
+  the details.
+
+Tailscale (`tailscale serve`) is an optional second way in.
+
 ## Running it
 
 Deployment, Tailscale and pairing are in [DEVOPS.md](DEVOPS.md). To run it from a checkout:
@@ -47,7 +57,9 @@ Deployment, Tailscale and pairing are in [DEVOPS.md](DEVOPS.md). To run it from 
 cd tools/bradley_connect
 pip install -r requirements.txt          # and ffmpeg on the PATH
 BC_DATA=./data BC_UI_HOST=0.0.0.0 python -m bradley_connect
-# web app on :8641, devices on :8640
+# web app on :8641 (no password: keep it local), devices on :8640
+BC_DATA=./data BC_HOSTNAME=bradley-connect.comma.internal BC_TLS_CERT=./certs/tls.crt BC_TLS_KEY=./certs/tls.key python -m bradley_connect
+# also HTTPS on :8443 (self-signed until ./certs has a pair; password in ./data/web_password), redirect on :8080
 ```
 
 Tests: `PYTHONPATH=tools/bradley_connect python -m pytest tools/bradley_connect/tests`.
@@ -90,7 +102,8 @@ Download kinds:
 - **`full`**: `logs` plus each segment's small road video.
 
 ```sh
-curl -H "Authorization: Bearer $BC_TOKEN" -o week.zip "https://bradley-connect.<tailnet>.ts.net/api/v1/download?kind=claude&recent=7d"
+curl --cacert comma-internal-ca.pem -H "Authorization: Bearer $BC_TOKEN" -o week.zip \
+  "https://bradley-connect.comma.internal/api/v1/download?kind=claude&recent=7d"   # -k while the certificate is self-signed
 ```
 
 ## Prior art

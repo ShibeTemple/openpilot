@@ -1,4 +1,5 @@
-"""python -m bradley_connect: the web app, the device port, the worker process and (optionally) Tailscale."""
+"""python -m bradley_connect: the web app, the device port, the worker process, and (optionally) HTTPS at BC_HOSTNAME
+and Tailscale."""
 import asyncio
 import contextlib
 import multiprocessing
@@ -41,13 +42,39 @@ class _Server(uvicorn.Server):
     pass
 
 
-async def _serve(settings) -> None:
+class _TLSConfig(uvicorn.Config):
+  """Serves tls.Certificates' context, which is reloaded in place when the admin's certificate changes."""
+
+  def __init__(self, *args, ssl_context, **kwargs):
+    super().__init__(*args, **kwargs)
+    self._context = ssl_context
+
+  def load(self) -> None:
+    super().load()
+    self.ssl = self._context
+
+
+def _watch_certificates(certs, stop: threading.Event) -> None:
+  while not stop.wait(30.0):
+    try:
+      certs.refresh()
+    except Exception as e:  # never take the server down over a bad file
+      print(f"Bradley Connect TLS: checking the certificate failed: {e}", flush=True)
+
+
+async def _serve(settings, certs=None) -> None:
   servers = [
     _Server(uvicorn.Config(app_module.web_app(), host=settings.ui_host, port=settings.ui_port, log_level="warning",
                            proxy_headers=True, forwarded_allow_ips="127.0.0.1,127.0.0.2", timeout_keep_alive=30, lifespan="off")),
     _Server(uvicorn.Config(app_module.device_app(), host=settings.device_host, port=settings.device_port,
                            log_level="warning", timeout_keep_alive=30, lifespan="off")),
   ]
+  if certs is not None:
+    servers.append(_Server(_TLSConfig(app_module.https_app(), host="0.0.0.0", port=settings.https_port, log_level="warning",
+                                      timeout_keep_alive=30, lifespan="off", ssl_context=certs.context)))
+    if settings.http_port:
+      servers.append(_Server(uvicorn.Config(app_module.redirect_to_https, host="0.0.0.0", port=settings.http_port,
+                                            log_level="warning", lifespan="off")))
   loop = asyncio.get_running_loop()
   for sig in (signal.SIGINT, signal.SIGTERM):
     loop.add_signal_handler(sig, lambda: [setattr(s, "should_exit", True) for s in servers])
@@ -61,6 +88,15 @@ def main() -> None:
         f"{settings.device_port}, data in {settings.data_dir}", flush=True)
   stop = threading.Event()
   threads = []
+  certs = None
+  if settings.hostname:
+    from bradley_connect import tls
+    certs = tls.Certificates(settings.data_dir, settings.hostname, settings.tls_cert, settings.tls_key)
+    tls.install(certs)
+    app_module.web_password()  # made now, so the operator can read it before anyone opens the page
+    print(f"Bradley Connect: https://{settings.hostname} on port {settings.https_port}" +
+          (f", redirect from port {settings.http_port}" if settings.http_port else ""), flush=True)
+    threads.append(threading.Thread(target=_watch_certificates, args=(certs, stop), daemon=True))
   if settings.worker:
     threads.append(threading.Thread(target=_worker_loop, args=(settings.data_dir, stop), daemon=True))
   node = None
@@ -71,7 +107,7 @@ def main() -> None:
   for t in threads:
     t.start()
   try:
-    asyncio.run(_serve(settings))
+    asyncio.run(_serve(settings, certs))
   finally:
     stop.set()
     if node is not None:

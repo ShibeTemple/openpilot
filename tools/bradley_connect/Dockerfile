@@ -21,8 +21,11 @@ RUN useradd --system --uid 10001 --home-dir /data bradley \
  && python -c "import bradley_connect.logs, bradley_connect.app"
 USER bradley
 VOLUME /data
-# 8640: devices (pairing and uploads). The web app is published on the tailnet by `tailscale serve` (443).
-EXPOSE 8640
+# 8443: HTTPS at BC_HOSTNAME (publish as 443): the web app, behind a password, and devices.
+# 8080: redirects to https://BC_HOSTNAME (publish as 80).
+# 8640: plain-HTTP device port (pairing and uploads only), for a comma that can't use either of the above.
+# With Tailscale instead (BC_TAILSCALE=1) the web app is published on the tailnet by `tailscale serve`.
+EXPOSE 8443 8080 8640
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
   CMD python -c "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8640/healthz', timeout=4)" || exit 1
 CMD ["python", "-m", "bradley_connect"]

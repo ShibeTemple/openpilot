@@ -176,13 +176,13 @@ class BradleyNetwork:
       if result != DialogResult.CONFIRM:
         return
       try:
-        server = connect_config.normalize_server(self._keyboard.text)
+        connect_config.normalize_server(self._keyboard.text)  # checks it; pair() tries https:// then http:// for a bare name
       except ValueError as e:
         gui_app.push_widget(alert_dialog(tr(str(e))))
         return
-      self._ask_code(server)
+      self._ask_code(self._keyboard.text.strip())
     self._keyboard.reset(min_text_size=1)
-    self._keyboard.set_title(tr("Bradley Connect server"), tr("e.g. 192.168.1.20:8640 or bradley-connect.your-tailnet.ts.net"))
+    self._keyboard.set_title(tr("Bradley Connect server"), tr("e.g. bradley-connect.comma.internal or 192.168.1.20:8640"))
     self._keyboard.set_text(connect_config.load()["server"].split("://", 1)[-1])
     self._keyboard.set_callback(entered)
     gui_app.push_widget(self._keyboard)

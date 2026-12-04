@@ -28,6 +28,17 @@ def test_server_address(text, url):
   assert config.normalize_server(text) == url
 
 
+@pytest.mark.parametrize("text, urls", [
+  ("bradley-connect.comma.internal", ["https://bradley-connect.comma.internal", "http://bradley-connect.comma.internal:8640"]),
+  ("comma.internal", ["https://comma.internal", "http://comma.internal:8640"]),
+  ("https://192.168.1.20", ["https://192.168.1.20"]),
+  ("bradley-connect.comma.internal:8640", ["http://bradley-connect.comma.internal:8640"]),
+  ("nas", ["http://nas:8640"]),
+])
+def test_bare_names_try_https_first(text, urls):
+  assert config.server_candidates(text) == urls
+
+
 @pytest.mark.parametrize("text", ["", "   ", "ftp://nas", "http://me@nas", "http://nas/?x=1", "nas name", "http://"])
 def test_bad_server_address(text):
   with pytest.raises(ValueError):

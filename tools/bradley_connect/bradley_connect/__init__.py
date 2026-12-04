@@ -11,7 +11,8 @@ Layout of this package:
   logs.py        reads qlogs and rlogs (vendored cereal schema)
   media.py       ffmpeg: thumbnails, scrub sprites, drive videos
   worker.py      background jobs: parse each upload, build thumbnails and videos
+  tls.py         HTTPS at a name on your own network: the admin's certificate, or a self-signed one until it exists
   tailscale.py   optional embedded Tailscale, so the server lives only on your tailnet
-  app.py         the two listeners: the web app (tailnet) and the device port (LAN)
+  app.py         the listeners: the web app (loopback / tailnet), HTTPS at BC_HOSTNAME, and the device port (LAN)
 """
-VERSION = "1.0.0"
+VERSION = "1.1.0"

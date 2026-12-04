@@ -158,7 +158,7 @@ export async function render(main, params, shell, query) {
           h('div', { class: 'stack', style: { marginTop: '8px' } }, addresses.map((a) => h('div', { class: 'copyline' },
             h('div', { class: 'code' }, a),
             h('button', { class: 'btn small icon', 'aria-label': `Copy ${a}`, onclick: () => copyText(a, 'Address copied') }, icon('copy'))))),
-          h('div', { class: 'panel-note' }, 'Use the tailnet name when the comma has Tailscale; otherwise the LAN address with the device port.'))),
+          h('div', { class: 'panel-note' }, 'Use the https name (for example bradley-connect.comma.internal) or the tailnet name when the comma has Tailscale; otherwise the LAN address with the device port.'))),
         h('li', null, h('span', null, 'Type the code above. This page notices by itself when the comma is paired.'))));
   }
 

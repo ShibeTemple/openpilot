@@ -35,6 +35,14 @@ class Settings:
   tailscale: bool = False  # run tailscaled inside the container
   ts_hostname: str = "bradley-connect"
   ts_authkey_file: str = ""
+  # HTTPS at a name on your own network (e.g. bradley-connect.comma.internal): the web app (behind a password) and the
+  # device protocol on one port, with your admin's certificate or, until it exists, a self-signed one (tls.py).
+  hostname: str = ""  # empty: no HTTPS listener
+  https_port: int = 8443  # inside the container; publish it as 443
+  http_port: int = 8080  # redirects to https://<hostname>; publish it as 80. 0: off
+  tls_cert: str = "/certs/tls.crt"
+  tls_key: str = "/certs/tls.key"
+  password_file: str = ""  # the web app's password; empty: one is made and kept in <data>/web_password
   max_upload_bytes: int = 4 << 30
   rlogs: str = "all"  # default for Settings > Uploads: all | requested | none (which drives' rlogs the device sends)
   worker: bool = True
@@ -60,6 +68,12 @@ def load() -> Settings:
     tailscale=tailscale,
     ts_hostname=os.environ.get("TS_HOSTNAME", "bradley-connect").strip() or "bradley-connect",
     ts_authkey_file=os.environ.get("TS_AUTHKEY_FILE", ""),
+    hostname=os.environ.get("BC_HOSTNAME", "").strip().lower().rstrip("."),
+    https_port=_int("BC_HTTPS_PORT", 8443),
+    http_port=_int("BC_HTTP_PORT", 8080),
+    tls_cert=os.environ.get("BC_TLS_CERT", "").strip() or "/certs/tls.crt",
+    tls_key=os.environ.get("BC_TLS_KEY", "").strip() or "/certs/tls.key",
+    password_file=os.environ.get("BC_PASSWORD_FILE", "").strip(),
     max_upload_bytes=_int("BC_MAX_UPLOAD_MB", 4096) << 20,
     rlogs=rlogs if rlogs in ("all", "requested", "none") else "all",
     worker=_bool("BC_WORKER", True),

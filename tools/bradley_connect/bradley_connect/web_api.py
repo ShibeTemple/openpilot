@@ -455,6 +455,9 @@ def delete_token(request: Request):
 def _addresses(request: Request) -> list[str]:
   configured = [a.strip() for a in os.environ.get("BC_ADDRESSES", "").split(",") if a.strip()]
   out = list(configured)
+  hostname = _settings().hostname
+  if hostname and not any(hostname in a for a in out):
+    out.insert(0, hostname)  # a bare name: the comma tries https:// first
   ts = db.get_meta("tailscale_name")
   if ts and ts not in out:
     out.insert(0, ts)
@@ -481,9 +484,13 @@ def _storage() -> dict:
 
 def get_settings(request: Request):
   s = _settings()
+  from bradley_connect import tls
+  certs = tls.current()
   return JSONResponse({"name": s.name, "version": VERSION, "rlogs": rlog_policy(), "addresses": _addresses(request),
                        "device_port": s.device_port, "tailscale": db.get_meta("tailscale_status", None),
-                       "storage": _storage(), "allowed_users": list(s.allowed_users)})
+                       "storage": _storage(), "allowed_users": list(s.allowed_users),
+                       "https": certs.public_status() if certs is not None else None,
+                       "signed_in": bool(request.scope.get("bc_login"))})
 
 
 async def patch_settings(request: Request):

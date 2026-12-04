@@ -9,11 +9,18 @@ when the car starts):
      only for drives you asked for in the web app), re-checking the network between files
 The server keeps track of what it has, so nothing is marked on the device and an interrupted file is simply resent.
 """
+import hashlib
+import hmac
 import os
+import secrets
 import shutil
+import ssl
 import time
+import warnings
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.exceptions import InsecureRequestWarning
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.bradley.connect import config
@@ -23,18 +30,56 @@ UPLOADABLE = ("qlog", "qlog.zst", "qlog.bz2", "rlog", "rlog.zst", "rlog.bz2", "q
 IDLE_PERIOD = 60.0
 MAX_BACKOFF = 600.0
 USER_AGENT = "bradley-connect-device/1"
+TLS_PROOF_CONTEXT = "bradley-connect-tls-v1"  # tools/bradley_connect/bradley_connect/device_api.py
+
+
+class ServerIdentityError(RuntimeError):
+  """The server's certificate can't be verified, isn't the pinned one, and the server couldn't prove who it is."""
+
+
+def cert_problem(error: BaseException) -> bool:
+  """Whether a requests error is about the server's certificate (rather than the network or plain-HTTP-on-HTTPS)."""
+  seen = set()
+  while error is not None and id(error) not in seen:
+    seen.add(id(error))
+    if isinstance(error, ssl.SSLCertVerificationError):
+      return True
+    text = str(error)
+    if "CERTIFICATE_VERIFY_FAILED" in text or "Fingerprints did not match" in text or "doesn't match" in text:
+      return True
+    error = error.__cause__ or error.__context__ or next((a for a in getattr(error, "args", ()) if isinstance(a, BaseException)), None)
+  return False
+
+
+class _PinnedAdapter(HTTPAdapter):
+  """HTTPS that accepts exactly one certificate, by its SHA-256, whoever signed it and whatever name it carries."""
+
+  def __init__(self, pin: str):
+    self.pin = pin
+    super().__init__()
+
+  def init_poolmanager(self, *args, **kwargs):
+    super().init_poolmanager(*args, **kwargs, assert_fingerprint=self.pin)
+
+  def proxy_manager_for(self, proxy, **proxy_kwargs):
+    return super().proxy_manager_for(proxy, **proxy_kwargs, assert_fingerprint=self.pin)
 
 
 class Client:
-  """HTTP to the server, directly or through Tailscale's proxy, whichever answers (remembered)."""
+  """HTTP to the server, directly or through Tailscale's proxy, whichever answers (remembered).
 
-  def __init__(self, cfg: dict):
+  HTTPS certificates: a certificate the comma can verify is used as usual. Otherwise (self-signed, or signed by your
+  own CA, as on bradley-connect.comma.internal) the comma accepts only the certificate it pinned: the one it paired
+  over. When that one changes, the server proves it holds this device's token, over the certificate it now serves,
+  before the token is sent, and the new certificate is pinned (server side: device_api.tls_proof).
+  """
+
+  def __init__(self, cfg: dict, insecure: bool = False):
     self.base = cfg["server"]
-    self.session = requests.Session()
-    self.session.trust_env = False
-    self.session.headers.update({"User-Agent": USER_AGENT})
-    if cfg.get("token"):
-      self.session.headers["Authorization"] = f"Bearer {cfg['token']}"
+    self.cfg = cfg
+    self.token = cfg.get("token") or ""
+    self.insecure = insecure  # pairing over a certificate nothing vouches for yet (trust on first use)
+    self.session = self._session(cfg.get("pin") or "", with_token=True)
     from openpilot.starpilot.bradley.connect import tailscale
     via_proxy = {"http": tailscale.PROXY, "https": tailscale.PROXY}
     routes = [None, via_proxy]
@@ -44,21 +89,79 @@ class Client:
       routes = [None]
     self.routes = routes
 
-  def request(self, method: str, path: str, timeout=(8, 60), **kwargs) -> requests.Response:
+  def _session(self, pin: str, with_token: bool) -> requests.Session:
+    session = requests.Session()
+    session.trust_env = False
+    session.headers.update({"User-Agent": USER_AGENT})
+    if with_token and self.token:
+      session.headers["Authorization"] = f"Bearer {self.token}"
+    if pin and not self.insecure:
+      session.mount("https://", _PinnedAdapter(pin))
+      session.verify = False  # the pin replaces the CA check (and the name check)
+    elif self.insecure:
+      session.verify = False
+    return session
+
+  @property
+  def pin(self) -> str:
+    return self.cfg.get("pin") or ""
+
+  def _send(self, session: requests.Session, method: str, path: str, timeout, **kwargs) -> requests.Response:
     error: Exception | None = None
     for proxies in list(self.routes):
       try:
         body = kwargs.get("data")
         if hasattr(body, "seek"):
           body.seek(0)
-        response = self.session.request(method, self.base + path, proxies=proxies, timeout=timeout, **kwargs)
+        with warnings.catch_warnings():
+          warnings.simplefilter("ignore", InsecureRequestWarning)  # pinned or proved: not unchecked
+          response = session.request(method, self.base + path, proxies=proxies, timeout=timeout, **kwargs)
         if proxies is not self.routes[0]:  # use the route that worked first next time
           self.routes.remove(proxies)
           self.routes.insert(0, proxies)
         return response
+      except requests.exceptions.SSLError as e:
+        if cert_problem(e):
+          raise  # the same certificate on every route: settle it once, in request()
+        error = e
       except (requests.ConnectionError, requests.Timeout) as e:
         error = e
     raise error if error is not None else requests.ConnectionError("no route to the server")
+
+  def request(self, method: str, path: str, timeout=(8, 60), **kwargs) -> requests.Response:
+    try:
+      return self._send(self.session, method, path, timeout, **kwargs)
+    except requests.exceptions.SSLError as e:
+      if not (self.base.startswith("https://") and cert_problem(e) and self.token and self.cfg.get("device_id")):
+        raise
+      self._prove()
+    return self._send(self.session, method, path, timeout, **kwargs)
+
+  def _prove(self) -> None:
+    """The certificate is new to this device: pin it only if the server proves it holds this device's token."""
+    nonce = secrets.token_hex(16)
+    probe = self._session("", with_token=False)
+    probe.verify = False  # whatever certificate it is; nothing secret is sent and the proof decides
+    try:
+      reply = self._send(probe, "POST", "/api/device/tls", (8, 20),
+                         json={"device_id": self.cfg["device_id"], "nonce": nonce}).json()
+      fp, proof = str(reply.get("fingerprint") or "").lower(), str(reply.get("proof") or "")
+    except (requests.RequestException, ValueError, AttributeError):
+      fp, proof = "", ""
+    key = hashlib.sha256(self.token.encode()).hexdigest().encode()  # the server keeps only this hash
+    expected = hmac.new(key, f"{TLS_PROOF_CONTEXT}\n{nonce}\n{fp}".encode(), hashlib.sha256).hexdigest()
+    if len(fp) != 64 or not hmac.compare_digest(expected, proof):
+      raise ServerIdentityError("The server's certificate changed and it could not prove it is your server. "
+                                "If you replaced the server, pair again.")
+    self.cfg = {**self.cfg, "pin": fp}
+    saved = config.load()
+    if saved["server"] == self.base and saved["token"] == self.token:
+      config.save(pin=fp)
+    self.session = self._session(fp, with_token=True)
+    try:
+      cloudlog.warning(f"bradley connect: server certificate changed; pinned {fp}")
+    except Exception:
+      pass  # logging must not undo a proved pin
 
   def json(self, method: str, path: str, payload=None, **kwargs):
     response = self.request(method, path, json=payload, **kwargs)
@@ -85,23 +188,44 @@ def device_info() -> dict:
 
 
 def pair(server: str, code: str) -> dict:
-  """Trade the server's pairing code for this device's token. Returns the saved config. Raises with a readable message."""
-  server = config.normalize_server(server)
-  cfg = {"server": server, "token": "", "tailscale": config.load()["tailscale"]}
+  """Trade the server's pairing code for this device's token. Returns the saved config. Raises with a readable message.
+
+  `server` is what was typed: a bare name tries https:// first, then http://<name>:8640. Over a certificate the comma
+  can't verify, it pairs anyway and pins the certificate the server says it serves (trust on first use: the same
+  trust as pairing over plain HTTP, and from then on only that certificate, or one the server proves, is accepted)."""
   try:
-    reply = Client(cfg).json("POST", "/api/device/pair", {"code": code.strip().upper().replace(" ", ""),
-                                                           "name": "comma", **device_info()}, timeout=(8, 20))
-  except requests.HTTPError as e:
-    status = e.response.status_code if e.response is not None else 0
-    raise RuntimeError("That pairing code is wrong or expired" if status in (400, 403, 404) else f"Server error {status}") from e
-  except (requests.ConnectionError, requests.Timeout) as e:
-    raise RuntimeError("Can't reach the server at " + server) from e
+    candidates = config.server_candidates(server)
   except ValueError as e:
-    raise RuntimeError("That address answered, but it isn't Bradley Connect") from e
-  if not isinstance(reply, dict) or not reply.get("token") or not reply.get("device_id"):
-    raise RuntimeError("That address answered, but it isn't Bradley Connect")
-  return config.save(server=server, token=str(reply["token"]), device_id=str(reply["device_id"]),
-                     server_name=str(reply.get("server_name") or ""), paired_at=int(time.time()))  # noqa: TID251 wall-clock
+    raise RuntimeError(str(e)) from e
+  body = {"code": code.strip().upper().replace(" ", ""), "name": "comma", **device_info()}
+  tailscale = config.load()["tailscale"]
+  for base in candidates:
+    pin = ""
+    try:
+      try:
+        reply = Client({"server": base, "token": "", "tailscale": tailscale}).json("POST", "/api/device/pair", body,
+                                                                                    timeout=(8, 20))
+      except requests.exceptions.SSLError as e:
+        if not cert_problem(e):
+          raise
+        reply = Client({"server": base, "token": "", "tailscale": tailscale}, insecure=True).json(
+          "POST", "/api/device/pair", body, timeout=(8, 20))
+        pin = str(reply.get("tls_fingerprint") or "").lower() if isinstance(reply, dict) else ""
+        if len(pin) != 64:
+          raise RuntimeError("The server's certificate can't be checked, and the server didn't say which one it uses. "
+                             "Is this Bradley Connect?") from e
+    except requests.HTTPError as e:
+      status = e.response.status_code if e.response is not None else 0
+      raise RuntimeError("That pairing code is wrong or expired" if status in (400, 403, 404) else f"Server error {status}") from e
+    except (requests.ConnectionError, requests.Timeout):
+      continue  # try the next address
+    except ValueError as e:
+      raise RuntimeError("That address answered, but it isn't Bradley Connect") from e
+    if not isinstance(reply, dict) or not reply.get("token") or not reply.get("device_id"):
+      raise RuntimeError("That address answered, but it isn't Bradley Connect")
+    return config.save(server=base, token=str(reply["token"]), device_id=str(reply["device_id"]), pin=pin,
+                       server_name=str(reply.get("server_name") or ""), paired_at=int(time.time()))  # noqa: TID251 wall-clock
+  raise RuntimeError("Can't reach the server at " + " or ".join(candidates))
 
 
 def log_root() -> str:
@@ -262,7 +386,7 @@ def main() -> None:
                     sent=status.get("sent", 0) + sent, left=0, bytes_left=0)
       backoff = IDLE_PERIOD
       next_try = time.monotonic() + (5.0 if sent else IDLE_PERIOD)  # keep going while there is more
-    except PermissionError as e:
+    except (PermissionError, ServerIdentityError) as e:
       status.update(state="error", message=str(e))
       next_try = time.monotonic() + MAX_BACKOFF
     except (requests.ConnectionError, requests.Timeout):

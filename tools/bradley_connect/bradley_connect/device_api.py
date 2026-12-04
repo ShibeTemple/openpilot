@@ -5,12 +5,21 @@
   POST /api/device/inventory            {segments, sidecars}          -> {upload: [[segment, file], ...], sidecars: [...]}
   PUT  /api/device/upload/<seg>/<file>  the file, streamed to disk
   PUT  /api/device/sidecar/<route>      the drive's steering-watch JSON
-Every call but pair carries the device's bearer token. The server decides what to upload and in what order, so the
+  POST /api/device/tls                  {device_id, nonce}            -> {fingerprint, proof}  (HTTPS listener only)
+Every call but pair and tls carries the device's bearer token.
+
+Certificates (HTTPS listener, tls.py): the comma may have no way to verify the server's certificate (a self-signed one,
+or one from your own CA). It pins the certificate it paired over (pair returns its fingerprint). When the certificate
+later changes, it calls tls without its token, over any certificate, and only goes on if the proof checks out: an HMAC,
+keyed with the device token's hash (which only this server holds), over its nonce and the fingerprint of the
+certificate this server serves. It then pins that fingerprint, so a stranger in the middle, who can neither make the
+proof nor present this server's certificate, never sees the token. The server decides what to upload and in what order, so the
 newest drive shows up first: every qlog (small), then the small videos, then rlogs, then full video for drives you
 asked for. Nothing is marked on the device; a half-sent file is simply asked for again.
 """
 # ruff: noqa: TID251  (the server stores wall-clock times)
 import hashlib
+import hmac
 import os
 import secrets
 import time
@@ -123,7 +132,47 @@ async def pair(request: Request):
              text("device_type", 32), hash_token(token), now, now, ip, text("version"), text("branch"), text("commit"))
     db.run("UPDATE pair_codes SET device_id=? WHERE code=?", device_id, code)
   from bradley_connect.app import settings
-  return JSONResponse({"device_id": device_id, "token": token, "server_name": settings().name})
+  reply = {"device_id": device_id, "token": token, "server_name": settings().name}
+  certs = _served_certificates(request)
+  if certs is not None:
+    reply["tls_fingerprint"] = certs.fingerprint
+  return JSONResponse(reply)
+
+
+# ---- certificates -----------------------------------------------------------------------------------------------------
+TLS_PROOF_CONTEXT = "bradley-connect-tls-v1"
+
+
+def tls_proof_value(token_hash: str, nonce: str, fp: str) -> str:
+  return hmac.new(token_hash.encode(), f"{TLS_PROOF_CONTEXT}\n{nonce}\n{fp}".encode(), hashlib.sha256).hexdigest()
+
+
+def _served_certificates(request: Request):
+  """The certificate this request came in over, when it came in over this server's own HTTPS listener."""
+  from bradley_connect import tls
+  certs = tls.current()
+  return certs if certs is not None and request.scope.get("bc_login") and request.url.scheme == "https" else None
+
+
+async def tls_proof(request: Request):
+  certs = _served_certificates(request)
+  if certs is None:
+    return JSONResponse({"error": "not served over this server's certificate"}, status_code=404)
+  ip = _client_ip(request)
+  if _limited(ip):
+    return JSONResponse({"error": "too many attempts, wait a few minutes"}, status_code=429)
+  try:
+    body = await _json(request, 4 << 10)
+  except ValueError:
+    return JSONResponse({"error": "bad request"}, status_code=400)
+  device_id, nonce = str(body.get("device_id") or ""), str(body.get("nonce") or "")
+  if not (16 <= len(nonce) <= 128 and nonce.isalnum()):
+    return JSONResponse({"error": "bad nonce"}, status_code=400)
+  row = db.one("SELECT token_hash FROM devices WHERE id=? AND removed=0 AND token_hash IS NOT NULL", device_id)
+  if row is None:
+    _failures[ip].append(time.monotonic())
+    return JSONResponse({"error": "unknown device: pair it again"}, status_code=403)
+  return JSONResponse({"fingerprint": certs.fingerprint, "proof": tls_proof_value(row["token_hash"], nonce, certs.fingerprint)})
 
 
 # ---- hello: status and learned values ---------------------------------------------------------------------------------
