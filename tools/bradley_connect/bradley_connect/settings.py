@@ -40,6 +40,7 @@ class Settings:
   hostname: str = ""  # empty: no HTTPS listener
   https_port: int = 8443  # inside the container; publish it as 443
   http_port: int = 8080  # redirects to https://<hostname>; publish it as 80. 0: off
+  public_https_port: int = 443  # the port clients use for HTTPS (the host side of the mapping), for the redirect
   tls_cert: str = "/certs/tls.crt"
   tls_key: str = "/certs/tls.key"
   password_file: str = ""  # the web app's password; empty: one is made and kept in <data>/web_password
@@ -71,6 +72,7 @@ def load() -> Settings:
     hostname=os.environ.get("BC_HOSTNAME", "").strip().lower().rstrip("."),
     https_port=_int("BC_HTTPS_PORT", 8443),
     http_port=_int("BC_HTTP_PORT", 8080),
+    public_https_port=_int("BC_PUBLIC_HTTPS_PORT", 443),
     tls_cert=os.environ.get("BC_TLS_CERT", "").strip() or "/certs/tls.crt",
     tls_key=os.environ.get("BC_TLS_KEY", "").strip() or "/certs/tls.key",
     password_file=os.environ.get("BC_PASSWORD_FILE", "").strip(),

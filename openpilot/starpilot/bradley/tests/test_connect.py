@@ -34,6 +34,10 @@ def test_server_address(text, url):
   ("https://192.168.1.20", ["https://192.168.1.20"]),
   ("bradley-connect.comma.internal:8640", ["http://bradley-connect.comma.internal:8640"]),
   ("nas", ["http://nas:8640"]),
+  ("bradley-connect.comma.internal:8444", ["https://bradley-connect.comma.internal:8444", "http://bradley-connect.comma.internal:8444"]),
+  ("100.109.45.11:8444", ["https://100.109.45.11:8444", "http://100.109.45.11:8444"]),
+  ("192.168.1.20:8640", ["http://192.168.1.20:8640"]),
+  ("nas:9000", ["http://nas:9000"]),
 ])
 def test_bare_names_try_https_first(text, urls):
   assert config.server_candidates(text) == urls

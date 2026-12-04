@@ -238,13 +238,15 @@ def logout(request: Request) -> Response:
 
 
 async def redirect_to_https(scope, receive, send):
-  """The plain-HTTP port next to the HTTPS one: send browsers (and a comma given http://) to https://<hostname>."""
+  """The plain-HTTP port next to the HTTPS one: send browsers (and a comma given http://) to https://<hostname>[:BC_PUBLIC_HTTPS_PORT]."""
   if scope["type"] != "http":
     return
   if scope["path"] == "/healthz":
     return await PlainTextResponse("ok")(scope, receive, send)
   query = scope.get("query_string", b"").decode("latin-1")
-  target = f"https://{settings().hostname}{scope['path']}" + (f"?{query}" if query else "")
+  port = settings().public_https_port
+  host = settings().hostname + (f":{port}" if port and port != 443 else "")
+  target = f"https://{host}{scope['path']}" + (f"?{query}" if query else "")
   return await RedirectResponse(target, status_code=308)(scope, receive, send)
 
 

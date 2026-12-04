@@ -65,6 +65,9 @@ def server_candidates(text: str) -> list[str]:
   'nas:9000', '192.168.1.20'     -> http:// and the server's device port (8640) unless a port is given
   'bc.tail1234.ts.net'           -> https:// (tailscale serve)
   'bradley-connect.comma.internal' (any dotted name, no port) -> https:// first, then http://<name>:8640
+  'bc.comma.internal:8444', '100.109.45.11:8444' (a dotted name or address with a port other than 8640)
+                                 -> https:// first, then http://, both on that port (HTTPS published on a spare port
+                                    because something else owns 443)
   """
   text = (text or "").strip().rstrip("/")
   if not text or text.endswith(":"):  # also a bare "http://"
@@ -84,6 +87,8 @@ def server_candidates(text: str) -> list[str]:
   except ValueError:
     is_name = "." in host
   if is_name and port is None and not parts.path:
+    return [_normalize("https://" + text), _normalize("http://" + text)]
+  if port is not None and port != DEFAULT_PORT and not parts.path and ("." in host or ":" in host):
     return [_normalize("https://" + text), _normalize("http://" + text)]
   return [_normalize("http://" + text)]
 

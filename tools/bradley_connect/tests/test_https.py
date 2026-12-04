@@ -164,6 +164,17 @@ def test_plain_http_redirects(https):
   assert r.status_code == 308 and r.headers["location"] == f"https://{HOST}/drive/abc?x=1"
 
 
+def test_redirect_keeps_a_nonstandard_https_port(https):
+  # HTTPS published on 8444 because a reverse proxy owns 443 on the host: the redirect must not land on that proxy
+  import dataclasses
+  app_module.configure(dataclasses.replace(https.settings, public_https_port=8444))
+  try:
+    r = requests.get(f"http://127.0.0.1:{https.settings.http_port}/drives", allow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == f"https://{HOST}:8444/drives"
+  finally:
+    app_module.configure(https.settings)
+
+
 def test_comma_pairs_and_syncs_over_an_unverifiable_certificate(https, comma):
   cfg = comma.daemon.pair(https.base, pair_code(https))
   assert cfg["pin"] == https.certs.fingerprint

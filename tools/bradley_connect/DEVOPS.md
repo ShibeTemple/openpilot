@@ -66,7 +66,11 @@ At run time the container needs no internet access.
 - **No TLS-terminating proxy in front of 443.** The container must terminate TLS itself, because the comma checks the
   certificate the server itself serves. If something else already holds 443:
   - pass this name through at the TCP level (SNI passthrough); or
-  - publish the container on another port and pair the comma with `https://<name>:<port>`.
+  - publish the container on another port (e.g. `100.x.y.z:8444:8443`). Then:
+    - pair the comma with `<name>:<port>` (it tries HTTPS first on that port, then plain HTTP);
+    - set `BC_ADDRESSES=<name>:<port>` so the pairing screen shows the port;
+    - set `BC_PUBLIC_HTTPS_PORT=<port>` so the plain-HTTP redirect keeps the port (or turn it off with `BC_HTTP_PORT=0`);
+    - never put the port in `BC_HOSTNAME`: that is checked against the certificate's names.
 
 ## 2. Build the image
 
@@ -281,6 +285,7 @@ Everything is an environment variable:
 | `BC_TLS_CERT` / `BC_TLS_KEY` | `/certs/tls.crt` / `/certs/tls.key` | The admin's certificate (with its chain) and key, PEM. Checked every 30 s. |
 | `BC_HTTPS_PORT` | `8443` | The HTTPS listener inside the container. Publish it as 443. |
 | `BC_HTTP_PORT` | `8080` | Redirects to `https://<BC_HOSTNAME>`. `0` turns it off. |
+| `BC_PUBLIC_HTTPS_PORT` | `443` | The port clients use for HTTPS (the host side of the mapping). The redirect adds it when it isn't 443. |
 | `BC_PASSWORD_FILE` | | The web app's password, in a file. Empty: one is made and kept in `<BC_DATA>/web_password`. |
 | `BC_ADDRESSES` | | Extra comma-separated addresses shown on the pairing screen (`BC_HOSTNAME` is always first). |
 | `BC_TAILSCALE` | `0` | Run the container as its own tailnet node (shape B). With `BC_HOSTNAME` it passes 443 and 80 through to the server; without, it publishes the web app at its ts.net name with `tailscale serve`. |
