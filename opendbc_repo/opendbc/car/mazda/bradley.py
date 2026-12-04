@@ -105,8 +105,8 @@ LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
 # only value that differs from Adv. FP until a drive on this pipeline says otherwise. The driving model is not a
 # difference: Bradley runs Dark Souls v2 on both branches.
 LATERAL_PROFILE_VALUES[CLAUDE] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_ratio=18.5)
-# A tune's learned delay and torque are dropped once when its revision changes (starpilot/lateral/bradley_learned.py):
-# values learned under the previous pipeline would skew the new one's start
+# A tune's learned torque and per-speed delays are dropped once when its revision changes
+# (starpilot/lateral/bradley_learned.py); its learned delay (0.36 s by the end of Bradley's last drive) is kept
 PROFILE_REVISIONS = {CLAUDE: 2}
 # tunes that run mazda-frogpilot's lateral pipeline (starpilot/lateral/bradley_frogpilot.py)
 FROGPILOT_PIPELINE = (ADVANCED_FROGPILOT, CLAUDE)

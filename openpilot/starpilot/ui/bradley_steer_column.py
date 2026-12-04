@@ -2,7 +2,8 @@
 
 Seven bubbles in the developer sidebar's style:
   DELAY, FRICTION, LAT ACCEL  the learned value, its tune's baseline, and a bar for how far it moved (±50% at the ends;
-                              green within 10%, yellow 10-25%, red beyond)
+                              green within 10%, yellow 10-25%, red beyond). Adv. FP and Claude show friction and
+                              lat accel as fixed: their controller never applies the learned ones, as on FrogPilot
   LATE / OVERSHOOT            this drive's under- and over-steer corrections (starpilot/bradley/steerwatch.py)
   SHARP / TAKEOVER            sudden catch-ups, and times you took the wheel
   CLEAN CURVES                curves with none of the above
@@ -108,11 +109,17 @@ def bubbles(learned: dict, live: dict | None, profile: str) -> list[dict]:
     return {"label": label, "value": f"{value:{fmt}}", "detail": detail, "color": rl.WHITE,
             "bar": fraction if learned else None}
 
-  out = [
-    learned_bubble("DELAY", learned.get("delay"), base_delay, ".2f", learned.get("delay_learned")),
-    learned_bubble("FRICTION", learned.get("friction"), base["friction"], ".3f", learned.get("torque_learned")),
-    learned_bubble("LAT ACCEL", learned.get("laf"), base["lat_accel_factor"], ".2f", learned.get("torque_learned")),
-  ]
+  def fixed_bubble(label, baseline, fmt):
+    return {"label": label, "value": f"{baseline:{fmt}}", "detail": "fixed, like FrogPilot", "color": rl.WHITE, "bar": None}
+
+  out = [learned_bubble("DELAY", learned.get("delay"), base_delay, ".2f", learned.get("delay_learned"))]
+  if bradley.uses_frogpilot_pipeline(profile):  # mazda-frogpilot never applied learned torque on a Mazda
+    out += [fixed_bubble("FRICTION", base["friction"], ".3f"), fixed_bubble("LAT ACCEL", base["lat_accel_factor"], ".2f")]
+  else:
+    out += [
+      learned_bubble("FRICTION", learned.get("friction"), base["friction"], ".3f", learned.get("torque_learned")),
+      learned_bubble("LAT ACCEL", learned.get("laf"), base["lat_accel_factor"], ".2f", learned.get("torque_learned")),
+    ]
   counts = (live or {}).get("counts") or {}
   steer_s = float((live or {}).get("steer_s") or 0.0)
 

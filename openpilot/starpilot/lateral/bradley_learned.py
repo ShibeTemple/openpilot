@@ -12,8 +12,9 @@ a profile change in the menu writes nothing here: the swap waits for the next dr
 A profile seen for the first time starts its delay and torque fresh (from its own baseline) but keeps the steer
 ratio and alignment learned so far, which describe the car, not the tune.
 
-A tune whose revision changes (bradley.PROFILE_REVISIONS) drops its learned delay and torque once, at the next start:
-values learned under its previous pipeline or values would skew the new one's start.
+A tune whose revision changes (bradley.PROFILE_REVISIONS) drops its learned torque and per-speed delays once, at the
+next start (REVISION_KEYS). Its all-speed learned delay is kept: it describes the car's steering lag more than the
+tune, and relearning it took Bradley most of an hour of highway driving.
 
 Reset ("reset this profile's learning") is a request in state.json, also applied by sync() at the next start; if
 the profile is not the one whose values are live, its stored copy is cleared right away.
@@ -28,6 +29,7 @@ from opendbc.car.mazda import bradley
 # factor match this one's, so each profile keeps the CarParams its values were learned under
 LEARNED_KEYS = ("LiveDelay", "LiveDelaySpeedBins", "LiveTorqueParameters", "LiveParametersV2", "CarParamsPrevRoute")
 TUNE_KEYS = ("LiveDelay", "LiveDelaySpeedBins", "LiveTorqueParameters")  # start fresh / reset with the profile
+REVISION_KEYS = ("LiveDelaySpeedBins", "LiveTorqueParameters")  # dropped when a tune's revision changes
 
 
 def store_root() -> str:
@@ -163,8 +165,9 @@ def sync(params, candidate) -> None:
     revisions = {p: r for p, r in (state.get("revisions") or {}).items() if p in bradley.LATERAL_PROFILES}
     revision = bradley.PROFILE_REVISIONS.get(current, 1)
     if revisions.get(current, 1) != revision and current not in resets:
-      resets.append(current)
-      cloudlog.warning(f"bradley: {current} is now revision {revision}; its learned delay and torque start over")
+      for key in REVISION_KEYS:
+        params.remove(key)
+      cloudlog.warning(f"bradley: {current} is now revision {revision}; learned torque and per-speed delays start over")
     revisions[current] = revision
     if current in resets:
       for key in TUNE_KEYS:

@@ -164,7 +164,7 @@ def test_claude_runs_the_frogpilot_pipeline(store):
   assert not bradley.advanced_frogpilot_active(cp)
 
 
-def test_a_new_revision_starts_the_tunes_delay_and_torque_over(store, monkeypatch):
+def test_a_new_revision_starts_the_tunes_torque_over_and_keeps_its_delay(store, monkeypatch):
   params = FakeParams()
   monkeypatch.setattr(bradley, "PROFILE_REVISIONS", {})
   drive(params, bradley.CLAUDE, 0.36, 0.188, steer_ratio=17.9)  # learned under the first Claude
@@ -172,9 +172,10 @@ def test_a_new_revision_starts_the_tunes_delay_and_torque_over(store, monkeypatc
   assert summary(params, bradley.CLAUDE)["delay"] == pytest.approx(0.36)  # same revision: kept
   monkeypatch.setattr(bradley, "PROFILE_REVISIONS", {bradley.CLAUDE: 2})
   bl.sync(params, CAR.MAZDA_CX_30)  # the next start on the revised tune
-  assert params.get("LiveDelay") is None and params.get("LiveTorqueParameters") is None
+  assert params.get("LiveTorqueParameters") is None and params.get("LiveDelaySpeedBins") is None
+  assert summary(params, bradley.CLAUDE)["delay"] == pytest.approx(0.36)  # the car's lag: kept
   assert params.get("LiveParametersV2") is not None  # steer ratio and alignment describe the car: kept
   drive(params, bradley.CLAUDE, 0.5, 0.3)
   bl.sync(params, CAR.MAZDA_CX_30)
-  assert summary(params, bradley.CLAUDE)["delay"] == pytest.approx(0.5)  # only once
+  assert summary(params, bradley.CLAUDE)["friction"] == pytest.approx(0.3)  # only once
 
