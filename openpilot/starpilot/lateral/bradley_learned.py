@@ -12,6 +12,9 @@ a profile change in the menu writes nothing here: the swap waits for the next dr
 A profile seen for the first time starts its delay and torque fresh (from its own baseline) but keeps the steer
 ratio and alignment learned so far, which describe the car, not the tune.
 
+A tune whose revision changes (bradley.PROFILE_REVISIONS) drops its learned delay and torque once, at the next start:
+values learned under its previous pipeline or values would skew the new one's start.
+
 Reset ("reset this profile's learning") is a request in state.json, also applied by sync() at the next start; if
 the profile is not the one whose values are live, its stored copy is cleared right away.
 """
@@ -157,12 +160,18 @@ def sync(params, candidate) -> None:
       _load_into_params(params, read_slot(current))
       cloudlog.warning(f"bradley: learned values {previous} -> {current}")
     resets = [p for p in state.get("reset", []) if p in bradley.LATERAL_PROFILES]
+    revisions = {p: r for p, r in (state.get("revisions") or {}).items() if p in bradley.LATERAL_PROFILES}
+    revision = bradley.PROFILE_REVISIONS.get(current, 1)
+    if revisions.get(current, 1) != revision and current not in resets:
+      resets.append(current)
+      cloudlog.warning(f"bradley: {current} is now revision {revision}; its learned delay and torque start over")
+    revisions[current] = revision
     if current in resets:
       for key in TUNE_KEYS:
         params.remove(key)
       resets.remove(current)
       cloudlog.warning(f"bradley: learned delay and torque reset for {current}")
-    _write_state({"owner": current, "reset": resets})
+    _write_state({"owner": current, "reset": resets, "revisions": revisions})
   except Exception:
     cloudlog.exception("bradley: learned values sync failed; keeping the live values")
 

@@ -11,12 +11,12 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   - opendbc/car/mazda/carcontroller.py, before create_acc_cmd: stock HOLD/RESUME in MRCC mode
   - opendbc/car/mazda/carcontroller.py, after the MRCC + S&G hook: who has the pedals, for the onroad bar
   - starpilot/ui/onroad.py, after the large status edge:  the pedal-owner bar along the bottom edge
-  Advanced FrogPilot (advanced_frogpilot_active), FrogPilot's steering pipeline:
+  Advanced FrogPilot and Claude (advanced_frogpilot_active), FrogPilot's steering pipeline:
   - selfdrive/controls/lib/latcontrol_torque.py, __init__ and top of update: FrogPilot's torque controller
   - selfdrive/controls/controlsd.py, after the desired curvature is final: FrogPilot's plain curvature path
   - selfdrive/modeld/modeld.py, lat delay / action time / action smoothing: FrogPilot's model action
   - selfdrive/locationd/lagd.py, learner speed and published delay: FrogPilot's delay rule
-  Claude (claude_active): selfdrive/controls/lib/latcontrol_torque.py, __init__ and the friction line
+  Claude runs the same pipeline (FROGPILOT_PIPELINE), with its own values.
   Learned values per profile and the settings in effect (starpilot/bradley/__init__.py drive_start):
   - selfdrive/car/card.py, before CarParams is written
   Ghost Mode, the status row, the onroad steering column and lookahead bar: hook lists in starpilot/bradley/*.py
@@ -44,8 +44,7 @@ LATERAL_PROFILE = "LateralProfile"
 JWONG, MORETORE, FROGPILOT = "27jwong", "moretore", "frogpilot"
 # FrogPilot's car values plus FrogPilot's steering pipeline (starpilot/lateral/bradley_frogpilot.py)
 ADVANCED_FROGPILOT = "advanced_frogpilot"
-# fitted from Bradley's own drives (2026-12-03 logs): StarPilot's controller with a calmer friction term
-# (starpilot/lateral/bradley_claude.py)
+# mazda-frogpilot's pipeline and values, adjusted from Bradley's own drives (see LATERAL_PROFILE_VALUES[CLAUDE])
 CLAUDE = "claude"
 LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE)
 PROFILE_LABELS = {JWONG: "27jwong", MORETORE: "MoreTore", FROGPILOT: "FrogPilot", ADVANCED_FROGPILOT: "Adv. FP",
@@ -92,16 +91,25 @@ LATERAL_PROFILE_VALUES = {
                   center_to_front_ratio=0.41, steer_at_standstill=False),
 }
 LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
-# Claude, from 11 engaged highway segments (MoreTore and FrogPilot, 10-34 m/s):
-#  - steer delay: the car's yaw (comma gyro) follows the request by 0.55 s (median; 0.3-0.87 s), but MoreTore had
-#    learned only 0.32 s, so the model planned for a car that answers sooner than it does: late into curves, then a
-#    catch-up and a sharp correction. 0.35 + 0.2 = 0.55 s; lagd keeps learning from there, per speed bin.
-#  - friction: torqued settled at 0.19 on MoreTore's 0.238; 0.20 starts there.
-#  - steer ratio: paramsd learned 18.5 on every drive (stock 15.5), so a fresh start begins there.
-#  - center of mass 40% of the wheelbase (the CX-30's ~60/40 weight split), between MoreTore's 38% and 41%.
-#  The friction threshold and friction-input filter live in starpilot/lateral/bradley_claude.py.
-LATERAL_PROFILE_VALUES[CLAUDE] = dict(steer_actuator_delay=0.35, torque_curve=MORETORE_TORQUE_CURVE, lat_accel_factor=1.45,
-                                      friction=0.20, center_to_front_ratio=0.40, steer_at_standstill=True, steer_ratio=18.5)
+# Claude: mazda-frogpilot's steering pipeline (the Adv. FP code path) with mazda-frogpilot's values, plus a starting
+# steer ratio of 18.5. Revised 2026-12-04 after an 82-minute drive on the first Claude tune (StarPilot's controller,
+# delay 0.35, friction 0.20, a filtered friction term). That tune was worse than mazda-frogpilot itself, and the Mazda
+# torque rate limit (8000 max, +45 / -80 per 10 ms) is the same on both branches, so the difference is in the software:
+#  - mazda-frogpilot's controller drives P, I and friction toward the *future* target (where the car should be one
+#    delay from now); StarPilot's corrects toward the *present* one. With a torque ramp that needs 1.8 s to reach full
+#    torque, starting earlier matters: the first Claude tune's signature was late into curves, then a sharp catch-up.
+#  - kp 1.0 plus a low-speed boost and ki 0.3 (StarPilot 0.8-2.0 and 0.15), friction 0.33 (0.48 m/s^2 of push)
+#  - the model's curvature with 0.1 s smoothing and none of StarPilot's lane-change, turn-assist or centering layers
+#  - one learned delay for all speeds, learning from 15 m/s
+# Steer ratio: paramsd learned 17.3-18.5 on every drive against the 15.5 default, so Claude starts there; it is the
+# only value that differs from Adv. FP until a drive on this pipeline says otherwise. The driving model is not a
+# difference: Bradley runs Dark Souls v2 on both branches.
+LATERAL_PROFILE_VALUES[CLAUDE] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_ratio=18.5)
+# A tune's learned delay and torque are dropped once when its revision changes (starpilot/lateral/bradley_learned.py):
+# values learned under the previous pipeline would skew the new one's start
+PROFILE_REVISIONS = {CLAUDE: 2}
+# tunes that run mazda-frogpilot's lateral pipeline (starpilot/lateral/bradley_frogpilot.py)
+FROGPILOT_PIPELINE = (ADVANCED_FROGPILOT, CLAUDE)
 # 27jwong's values are interface.py's own (his profile changes nothing); listed for the learned-vs-baseline view
 JWONG_BASELINE = dict(steer_actuator_delay=0.25, lat_accel_factor=1.1, friction=0.367, steer_ratio=15.5)
 
@@ -191,24 +199,17 @@ def apply_torque_curve(curves: dict) -> None:
 
 
 @cache
-def _advanced_frogpilot_selected() -> bool:
-  # read once per process: a profile change restarts openpilot
-  return load()[LATERAL_PROFILE] == ADVANCED_FROGPILOT
+def uses_frogpilot_pipeline(profile: str) -> bool:
+  return profile in FROGPILOT_PIPELINE
+
+
+def _frogpilot_pipeline_selected() -> bool:
+  return uses_frogpilot_pipeline(load()[LATERAL_PROFILE])
 
 
 def advanced_frogpilot_active(cp) -> bool:
-  """Advanced FrogPilot: modeld, lagd, controlsd and the torque controller run mazda-frogpilot's lateral pipeline."""
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and _advanced_frogpilot_selected()
-
-
-@cache
-def _claude_selected() -> bool:
-  return load()[LATERAL_PROFILE] == CLAUDE
-
-
-def claude_active(cp) -> bool:
-  """Claude profile: StarPilot's torque controller with bradley_claude's friction term."""
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and _claude_selected()
+  """Adv. FP and Claude: modeld, lagd, controlsd and the torque controller run mazda-frogpilot's lateral pipeline."""
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and _frogpilot_pipeline_selected()
 
 
 @cache

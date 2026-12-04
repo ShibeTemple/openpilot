@@ -62,8 +62,6 @@ class LatControlTorque(LatControl):
     self.update_limits()
     from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
     self.bradley_frogpilot = bradley_frogpilot.create(self, CP, dt)  # Bradley's menu: Advanced FrogPilot controller
-    from openpilot.starpilot.lateral import bradley_claude  # Bradley's menu
-    self.bradley_claude = bradley_claude.create(CP, dt)  # Bradley's menu: Claude profile friction term
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
     self.lat_accel_request_buffer = deque([0.0] * self.lat_accel_request_buffer_len, maxlen=self.lat_accel_request_buffer_len)
@@ -170,8 +168,6 @@ class LatControlTorque(LatControl):
       curvature_limited=curvature_limited,
     )
     friction_input = error + JERK_GAIN * desired_lateral_jerk
-    if self.bradley_claude is not None:  # Bradley's menu: Claude profile filters friction and widens its threshold
-      friction_input, threshold = self.bradley_claude.update(friction_input, threshold, active)
     selected_friction = self.friction(friction_input, lateral_accel_deadzone, threshold, CS, setpoint)
     ff += auto_stages.apply_selected_friction(
       self, CS, setpoint, float(selected_friction), active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited

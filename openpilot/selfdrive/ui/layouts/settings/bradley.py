@@ -89,22 +89,22 @@ PROFILE_NAMES = dict(LATERAL_PROFILES)
 LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
   "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
-  "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = fitted to your own drives." +
-  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot and Adv. FP 0.335 s · Claude 0.35 s " +
+  "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = Adv. FP starting from your car's learned steer ratio." +
+  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP and Claude 0.335 s " +
   "(openpilot adds 0.2 s to each)</li>" +
   "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
   "4.687, 0.800, 0.182, none</li>" +
   "<li><b>Lat-accel factor:</b> 27jwong 1.1 · the others 1.45</li>" +
-  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot and Adv. FP 0.33 · Claude 0.20</li>" +
-  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot and Adv. FP 41% · Claude 40% " +
+  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot, Adv. FP and Claude 0.33</li>" +
+  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot, Adv. FP and Claude 41% " +
   "of wheelbase</li>" +
   "<li><b>Starting steer ratio:</b> Claude 18.5 (what your car learned) · the others 15.5</li>" +
-  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot and Adv. FP no · Claude yes</li></ul>" +
-  "Steering limits are the same in all five. All but Adv. FP use StarPilot's steering controller. " +
-  "<b>Adv. FP</b> runs mazda-frogpilot's: its torque controller (kp 1.0, ki 0.3), its model curvature timing and " +
+  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot, Adv. FP and Claude no</li></ul>" +
+  "Steering limits are the same in all five. 27jwong, MoreTore and FrogPilot use StarPilot's steering controller. " +
+  "<b>Adv. FP</b> and <b>Claude</b> run mazda-frogpilot's: its torque controller (kp 1.0, ki 0.3), its model curvature timing and " +
   "0.1 s smoothing, one learned delay for all speeds (no speed bins), and the model's curve with no StarPilot " +
-  "lane-change smoothing, turn assist or lane centering. <b>Claude</b> uses StarPilot's controller with a calmer " +
-  "friction term (threshold 0.3 and a 0.05 s filter on its input), against the small quick corrections." +
+  "lane-change smoothing, turn assist or lane centering. It steers toward where the car should be one delay ahead, " +
+  "so it starts turning into a curve sooner." +
   "<br><br>Each tune keeps its own learned delay, torque and steer ratio: switching back restores them. " +
   "StarPilot's gas and brake modes are unchanged.")
 
@@ -257,18 +257,18 @@ GUIDE_PAGES = (
   ("Tunes: what each choice sets",
    ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP", "Claude"), (0.24, 0.16, 0.15, 0.15, 0.15, 0.15),
    (("Steering (Lateral Tune selector)",),
-    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s", "0.35 s"),
+    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s", "0.335 s"),
     ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182",
      "4.687, 0.800, 0.182"),
     ("Torque offset", "+0.023 (leans left)", "none", "none", "none", "none"),
     ("Lat-accel factor", "1.1", "1.45", "1.45", "1.45", "1.45"),
-    ("Friction", "0.367", "0.238", "0.33", "0.33", "0.20"),
-    ("Friction threshold / input filter", "0.2 / none", "0.2 / none", "0.2 / none", "0.3 / none", "0.3 / 0.05 s"),
-    ("Center of mass from front", "41%", "38%", "41%", "41%", "40%"),
+    ("Friction", "0.367", "0.238", "0.33", "0.33", "0.33"),
+    ("Friction threshold", "0.2", "0.2", "0.2", "0.3", "0.3"),
+    ("Center of mass from front", "41%", "38%", "41%", "41%", "41%"),
     ("Starting steer ratio", "15.5", "15.5", "15.5", "15.5", "18.5"),
-    ("Steer while stopped", "yes", "yes", "no", "no", "yes"),
-    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot", "StarPilot"),
-    ("Learned delay", "by speed", "by speed", "by speed", "one value", "by speed"),
+    ("Steer while stopped", "yes", "yes", "no", "no", "no"),
+    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot", "FrogPilot"),
+    ("Learned delay", "by speed", "by speed", "by speed", "one value", "one value"),
     ("Gas & brake (Longitudinal Tune: ON = 27jwong, OFF = MoreTore & FrogPilot)",),
     ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0", "0"),
     ("Integral gain ki", "1.0", "0.1", "0.1", "0.1", "0.1"),

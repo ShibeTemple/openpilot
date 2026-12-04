@@ -1,10 +1,10 @@
-"""Bradley's menu: each Lateral Tune keeps its own learned values, and the Claude profile's friction shaping."""
+"""Bradley's menu: each Lateral Tune keeps its own learned values; the Claude profile's values and pipeline."""
 import pytest
 
 from opendbc.car.mazda import bradley
 from opendbc.car.mazda.values import CAR
 from openpilot.cereal import log
-from openpilot.starpilot.lateral import bradley_claude, bradley_learned as bl
+from openpilot.starpilot.lateral import bradley_learned as bl
 from openpilot.starpilot.schema_cache import put_cache
 
 
@@ -146,19 +146,35 @@ def test_summary_and_short_text(store):
 
 
 def test_claude_profile_car_params():
-  values = bradley.LATERAL_PROFILE_VALUES[bradley.CLAUDE]
-  assert values["steer_actuator_delay"] + 0.2 == pytest.approx(0.55)
+  """Claude is mazda-frogpilot's values on its pipeline, starting from the car's learned steer ratio."""
+  claude, frogpilot = bradley.LATERAL_PROFILE_VALUES[bradley.CLAUDE], bradley.LATERAL_PROFILE_VALUES[bradley.FROGPILOT]
+  assert {k: v for k, v in claude.items() if k != "steer_ratio"} == frogpilot
   assert bradley.profile_baseline(bradley.CLAUDE)["steer_ratio"] == 18.5
   assert bradley.profile_baseline(bradley.JWONG)["friction"] == 0.367
+  assert bradley.uses_frogpilot_pipeline(bradley.CLAUDE) and bradley.uses_frogpilot_pipeline(bradley.ADVANCED_FROGPILOT)
+  assert not any(bradley.uses_frogpilot_pipeline(p) for p in (bradley.JWONG, bradley.MORETORE, bradley.FROGPILOT))
 
 
-def test_claude_friction_shaper():
-  shaper = bradley_claude.FrictionShaper(0.01)
-  assert shaper.update(0.4, 0.2, active=False) == (0.4, 0.3)  # follows the input while disengaged
-  x, threshold = shaper.update(-0.4, 0.2, active=True)
-  assert x == pytest.approx(0.4 - 0.8 * 0.01 / 0.06) and threshold == 0.3
-  assert shaper.update(0.0, 0.5, active=True)[1] == 0.5  # never narrows a wider threshold
-  # a one-frame 0.1 deg-sized flip barely moves it
-  shaper = bradley_claude.FrictionShaper(0.01)
-  shaper.update(0.03, 0.2, active=False)
-  assert shaper.update(-0.03, 0.2, active=True)[0] == pytest.approx(0.02)  # stays positive: no sign flip
+def test_claude_runs_the_frogpilot_pipeline(store):
+  from types import SimpleNamespace
+  cp = SimpleNamespace(carFingerprint=CAR.MAZDA_CX_30)
+  select(bradley.CLAUDE)
+  assert bradley.advanced_frogpilot_active(cp)
+  select(bradley.FROGPILOT)
+  assert not bradley.advanced_frogpilot_active(cp)
+
+
+def test_a_new_revision_starts_the_tunes_delay_and_torque_over(store, monkeypatch):
+  params = FakeParams()
+  monkeypatch.setattr(bradley, "PROFILE_REVISIONS", {})
+  drive(params, bradley.CLAUDE, 0.36, 0.188, steer_ratio=17.9)  # learned under the first Claude
+  bl.sync(params, CAR.MAZDA_CX_30)
+  assert summary(params, bradley.CLAUDE)["delay"] == pytest.approx(0.36)  # same revision: kept
+  monkeypatch.setattr(bradley, "PROFILE_REVISIONS", {bradley.CLAUDE: 2})
+  bl.sync(params, CAR.MAZDA_CX_30)  # the next start on the revised tune
+  assert params.get("LiveDelay") is None and params.get("LiveTorqueParameters") is None
+  assert params.get("LiveParametersV2") is not None  # steer ratio and alignment describe the car: kept
+  drive(params, bradley.CLAUDE, 0.5, 0.3)
+  bl.sync(params, CAR.MAZDA_CX_30)
+  assert summary(params, bradley.CLAUDE)["delay"] == pytest.approx(0.5)  # only once
+

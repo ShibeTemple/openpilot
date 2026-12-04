@@ -27,7 +27,7 @@ def _settings() -> tuple[bool, bool]:
     try:
       settings = bradley.load()
       _cache["enabled"] = bool(settings[bradley.LOOKAHEAD_BAR])
-      _cache["frogpilot"] = settings[bradley.LATERAL_PROFILE] == bradley.ADVANCED_FROGPILOT
+      _cache["frogpilot"] = bradley.uses_frogpilot_pipeline(settings[bradley.LATERAL_PROFILE])
     except Exception:
       _cache["enabled"] = False
     _cache["t"] = now
