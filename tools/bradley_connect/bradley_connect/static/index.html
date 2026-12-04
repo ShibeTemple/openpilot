@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0b0d12">
+  <title>Bradley Connect</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" data-link>
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7aa2ff"/><stop offset="1" stop-color="#2fd27a"/></linearGradient></defs>
+        <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#bm)"/>
+        <path d="M10 25c1.5-6 4-9.5 6-12.5S19.5 7 22 6" fill="none" stroke="#0b0d12" stroke-width="2.6" stroke-linecap="round"/>
+        <circle cx="22" cy="6.5" r="2.2" fill="#0b0d12"/>
+      </svg>
+      <span class="brand-name">Bradley Connect</span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <a href="/" data-link data-tab="drives">Drives</a>
+      <a href="/tune" data-link data-tab="tune">Tune</a>
+      <a href="/devices" data-link data-tab="devices">Devices</a>
+      <a href="/settings" data-link data-tab="settings">Settings</a>
+    </nav>
+    <div class="topbar-right" id="device-chip"></div>
+  </header>
+  <main id="app" tabindex="-1"></main>
+  <div id="overlay-root"></div>
+  <div id="toasts" aria-live="polite"></div>
+</body>
+</html>

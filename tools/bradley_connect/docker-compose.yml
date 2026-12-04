@@ -1,0 +1,28 @@
+# Bradley Connect as a Portainer stack. DEVOPS.md walks through it.
+services:
+  bradley-connect:
+    image: bradley-connect:1.0.0
+    build: .
+    container_name: bradley-connect
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      BC_TAILSCALE: "1"                 # the web app lives only on your tailnet, at https://bradley-connect.<tailnet>.ts.net
+      TS_HOSTNAME: bradley-connect
+      TS_AUTHKEY_FILE: /run/secrets/ts_authkey
+      # Addresses shown on the pairing screen, comma separated. Put the LAN one second.
+      BC_ADDRESSES: "bradley-connect.example-tailnet.ts.net,http://192.168.1.20:8640"
+      # BC_ALLOWED_USERS: "you@example.com"   # Tailscale logins allowed to use the web app; empty: anyone on the tailnet
+    ports:
+      - "8640:8640"                     # devices on the LAN (pairing and uploads only; every call needs a device token)
+    volumes:
+      - bradley-connect-data:/data
+    secrets:
+      - ts_authkey
+
+volumes:
+  bradley-connect-data:
+
+secrets:
+  ts_authkey:
+    file: ./ts_authkey                  # a one-line file holding a Tailscale auth key; never commit it

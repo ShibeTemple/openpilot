@@ -1,0 +1,6 @@
+# Bradley Connect server. Pinned: the image is rebuilt rarely and should rebuild the same.
+starlette==0.47.2
+uvicorn==0.35.0
+numpy==2.2.6
+zstandard==0.23.0
+pycapnp==2.1.0  # as the repo: 2.2 leaks through cyclic references
