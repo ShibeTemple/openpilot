@@ -114,6 +114,7 @@ class BitmapFonts:
     self._directory = directory
     self._fonts: dict[str, rl.Font] = {}
     self._language_fonts: dict[str, rl.Font] = {}
+    self._language_chars: set[str] = set()  # the characters in the language font's atlas
     self._measurements: dict[tuple, TextSize] = {}
     self._vertical_ink: dict[tuple, tuple[float, float]] = {}
     self._horizontal_ink: dict[tuple, tuple[float, float]] = {}
@@ -151,12 +152,15 @@ class BitmapFonts:
       return self.font(role, fallback=fallback)
     language = multilang.language
     fonts = self._language_fonts
-    if language not in fonts:
+    loaded = self._language_chars if language in fonts else set()
+    # The atlas holds only the characters it was built with; one it lacks draws as '?' (an English UI's first
+    # non-ASCII text could be "ft/s²", leaving out a later "—"). Rebuild it, keeping what it had, when one is new.
+    if language not in fonts or not loaded.issuperset(text):
       filename = {"ja": "NotoSansCJKjp-Regular.otf", "ko": "NotoSansCJKkr-Regular.otf",
                   "zh-CHS": "NotoSansCJKsc-Regular.otf", "zh-CHT": "NotoSansCJKtc-Regular.otf",
                   "th": "NotoSansThai-Regular.ttf"}.get(language, "Inter-Regular.ttf")
       directory = Path(__file__).parents[2] / "selfdrive/assets/fonts"
-      chars = set(map(chr, range(32, 127))) | set(text)
+      chars = set(map(chr, range(32, 127))) | loaded | set(text)
       chars.update(TRANSLATIONS_DIR.joinpath(f"app_{language}.po").read_text(encoding="utf-8"))
       points = sorted(map(ord, chars))
       glyphs = np.array(points, dtype=np.int32)
@@ -170,6 +174,7 @@ class BitmapFonts:
       self._vertical_ink.clear()
       self._horizontal_ink.clear()
       fonts[language] = font
+      self._language_chars = chars
       rl.gen_texture_mipmaps(font.texture)
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
     return fonts[language]
@@ -294,6 +299,7 @@ class BitmapFonts:
         rl.unload_font(font)
     self._fonts.clear()
     self._language_fonts.clear()
+    self._language_chars = set()
     self._vertical_ink.clear()
     self._horizontal_ink.clear()
     self._glyph_ink.clear()

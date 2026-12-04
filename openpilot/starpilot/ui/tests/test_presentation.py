@@ -110,6 +110,7 @@ class TestLocalizedPresentation(unittest.TestCase):
     old = SimpleNamespace(texture=SimpleNamespace(id=22), glyphCount=1)
     new = SimpleNamespace(texture=SimpleNamespace(id=23), glyphCount=100)
     fonts._language_fonts = {'vi': old}
+    fonts._language_chars = set('ếệ')
     fonts._measurements = {}
     fonts._vertical_ink = {}
     fonts._horizontal_ink = {}
@@ -126,6 +127,33 @@ class TestLocalizedPresentation(unittest.TestCase):
       assert fonts._language_fonts == {'ja': new}
       assert fonts._text_font('保存', FontRole.NORMAL) is new
       load.assert_called_once()
+      assert 'ế' not in fonts._language_chars  # another language's characters are not carried over
+
+  def test_language_font_grows_when_text_brings_a_new_character(self):
+    fonts = object.__new__(BitmapFonts)
+    first = SimpleNamespace(texture=SimpleNamespace(id=23), glyphCount=100)
+    second = SimpleNamespace(texture=SimpleNamespace(id=24), glyphCount=101)
+    fonts._language_fonts = {}
+    fonts._language_chars = set()
+    fonts._measurements = {}
+    fonts._vertical_ink = {}
+    fonts._horizontal_ink = {}
+    with patch('openpilot.starpilot.ui.presentation.multilang') as language, \
+         patch('openpilot.starpilot.ui.presentation.rl.load_font_ex', side_effect=[first, second]) as load, \
+         patch('openpilot.starpilot.ui.presentation.rl.get_font_default', return_value=SimpleNamespace(texture=SimpleNamespace(id=99))), \
+         patch('openpilot.starpilot.ui.presentation.rl.unload_font') as unload, \
+         patch('openpilot.starpilot.ui.presentation.rl.gen_texture_mipmaps'), \
+         patch('openpilot.starpilot.ui.presentation.rl.set_texture_filter'):
+      language.language = 'en'
+      assert fonts._text_font('1.08 ft/s²', FontRole.NORMAL) is first
+      assert fonts._text_font('2.00 m/s²', FontRole.NORMAL) is first  # nothing new: no rebuild
+      load.assert_called_once()
+      assert fonts._text_font('—', FontRole.NORMAL) is second
+      unload.assert_called_once_with(first)
+      points = {chr(p) for p in load.call_args.args[2]}
+      assert {'²', '—'} <= points
+      assert fonts._text_font('ft/s²—', FontRole.NORMAL) is second
+      assert load.call_count == 2
 
   def test_home_statistics_use_shared_localized_measurement_and_drawing(self):
     from unittest.mock import Mock
