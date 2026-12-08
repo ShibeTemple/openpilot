@@ -34,6 +34,15 @@ BLEND_JERK_MAX = 1.2  # m/s^3
 # MRCC brake floor: MRCC counts as braking past this, and a lead as closing past this
 MRCC_BRAKING_MIN = 0.1  # m/s^2
 LEAD_CLOSING_MIN = 0.3  # m/s
+# Launch from a standstill under openpilot long. The car takes RESUME as "go" only with a real accel request
+# beside it: MRCC S&G (stock ACCEL_CMD + the comma's RESUME) pulls away, while openpilot's first request out of a
+# stop (still easing up from its stopping command, and a gentle first plan) got a chime and no movement. From the
+# frame openpilot says go until the car is rolling, the command is at least LAUNCH_MIN_ACCEL, or MRCC's own
+# pull-away when that is stronger (capped), whichever openpilot's own request doesn't already exceed.
+LAUNCH_MIN_ACCEL = 0.5  # m/s^2
+LAUNCH_MAX_ACCEL = 1.5  # m/s^2, cap on taking MRCC's pull-away
+LAUNCH_END_SPEED = 1.0  # m/s: rolling, openpilot's own request carries on
+LAUNCH_MAX_S = 2.0  # s: a launch that hasn't rolled by then is not forced further
 # ACCEL_CMD counts per m/s^2
 ACCEL_CMD_SCALE = 200
 
@@ -48,6 +57,9 @@ class CarController(CarControllerBase):
     self.hold_timer = Timer(6.0)
     self.hold_delay = Timer(.5) # delay before we start holding as to not hit the brakes too hard
     self.resume_timer = Timer(0.5)
+    self.resume_last = False  # the RESUME bit last sent (the ACC message goes out at 50 Hz)
+    self.launch_frames = 0
+    self.launch_spent = False  # this go already had its LAUNCH_MAX_S; wait for a new stop or a new go
     self.cancel_delay = Timer(0.07) # 70ms delay to try to avoid a race condition with stock system
     self.acc_filter = FirstOrderFilter(0.0, .1, DT_CTRL, initialized=False)
     self.long_active_last = False
@@ -182,6 +194,23 @@ class CarController(CarControllerBase):
         else:
           CS.acc["ACCEL_CMD"] = op_acc
 
+        # Launch: openpilot said go at a standstill (RESUME is going out) and the car isn't rolling yet.
+        openpilot_owns = not blended_acc or self.blend_coeff > 0
+        going = CC.actuators.longControlState in (LongCtrlState.pid, LongCtrlState.starting)
+        if self.launch_frames >= LAUNCH_MAX_S / DT_CTRL:
+          self.launch_spent, self.launch_frames = True, 0
+        elif not going or not self.resume_last or CS.out.vEgo >= LAUNCH_END_SPEED:
+          self.launch_spent = False
+        if (openpilot_owns and going and not self.launch_spent and (self.resume_last or self.launch_frames > 0) and
+            CS.out.vEgo < LAUNCH_END_SPEED):
+          self.launch_frames += 1
+          floor = 2000 + LAUNCH_MIN_ACCEL * ACCEL_CMD_SCALE
+          if CS.acc["ACC_ENABLED"]:
+            floor = max(floor, min(stock_acc, 2000 + LAUNCH_MAX_ACCEL * ACCEL_CMD_SCALE))
+          CS.acc["ACCEL_CMD"] = max(CS.acc["ACCEL_CMD"], floor)
+        else:
+          self.launch_frames = 0
+
         # report the command the car actually gets, stock share included, so carOutput is what
         # longlagd learns from; the 4000 sentinel before MRCC engages is no command at all
         if CS.acc["ACC_ENABLED"]:
@@ -269,6 +298,7 @@ class CarController(CarControllerBase):
           self.hold_delay.reset() # reset the hold delay
 
         resume = self.resume_timer.active() # stay on for 0.5s to release the brake. This allows the car to move.
+        self.resume_last = resume
         if not self.CP.openpilotLongitudinalControl:  # Bradley's menu: MRCC-only passes stock HOLD/RESUME through
           hold, resume = bool(CS.acc["HOLD"]), bool(CS.acc["RESUME"])  # Bradley's menu
         can_sends.append(mazdacan.create_acc_cmd(self.packer, CS.acc, hold, resume))
