@@ -31,6 +31,9 @@ LEAD_HEADWAY_TRANSITION_SCALE = 1.5
 # the most jerk the crossfade itself may add to the command, so two controllers that disagree
 # hand over slowly while two that agree still swap at transition_time
 BLEND_JERK_MAX = 1.2  # m/s^3
+# MRCC brake floor: MRCC counts as braking past this, and a lead as closing past this
+MRCC_BRAKING_MIN = 0.1  # m/s^2
+LEAD_CLOSING_MIN = 0.3  # m/s
 # ACCEL_CMD counts per m/s^2
 ACCEL_CMD_SCALE = 200
 
@@ -168,6 +171,13 @@ class CarController(CarControllerBase):
           # cycle instead of stepping the command partway through this one.
           if self.blend_coeff > 0:
             CS.acc["ACCEL_CMD"] = (self.blend_coeff * op_acc) + ((1 - self.blend_coeff) * stock_acc)
+            # While MRCC is braking for a lead that is closing, taking over must never brake less than MRCC
+            # does: openpilot's shorter gap could read the same moment as room to spare and ease off, which
+            # the driver feels as a surge toward a stopping car. Not in the crawl zone (openpilot owns the
+            # stops) and not on the closest stalk setting (the driver asking for openpilot outright).
+            if (CS.acc["ACC_ENABLED"] and lead_status and self.lead_velocity < -LEAD_CLOSING_MIN and
+                stock_acc < 2000 - MRCC_BRAKING_MIN * ACCEL_CMD_SCALE and not CS.op_crawl and CS.distance_setting != 1):
+              CS.acc["ACCEL_CMD"] = min(CS.acc["ACCEL_CMD"], stock_acc)
 
         else:
           CS.acc["ACCEL_CMD"] = op_acc

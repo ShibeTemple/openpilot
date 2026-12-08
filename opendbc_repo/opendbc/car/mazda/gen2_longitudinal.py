@@ -43,6 +43,14 @@ MAX_BRAKE_OVERSHOOT = 0.10
 # has to be continuous: the flat-plan artifact alternates go/stop frames, so it never accumulates.
 STANDSTILL_GO_DWELL_FRAMES = round(0.20 / DT_CTRL)
 
+# Blended ACC: while MRCC has any share of the pedals, what the car was sent differs from openpilot's own output.
+# The error the PI sees then is MRCC's doing (MRCC braking harder than openpilot's plan reads as 'too slow'), and
+# integrating it stores a 'speed up' that was released at the handover: the car eased off the brake for a second
+# with a lead stopping ahead, then braked again. So while the two differ the integrator is frozen and bled out,
+# and openpilot takes over from its plan instead of from a stored correction.
+MRCC_SHARE_TOL = 0.15  # m/s^2 between openpilot's last output and what was sent; above a frame or two of card latency at full jerk
+MRCC_BLEED_TAU = 0.3  # s for the integrator to fall to ~1/e while MRCC owns the pedals
+
 
 class Gen2StopPolicy:
   """Holds openpilot's stop at standstill until the planner's go has lasted STANDSTILL_GO_DWELL_FRAMES."""
@@ -66,6 +74,7 @@ class Gen2StopPolicy:
 
 class Gen2LongitudinalPolicy:
   friction_variant = False
+  tracks_sent_accel = True
   stopping_decel_rate = 1.0
   kp = KP
   ki = KI
@@ -87,7 +96,7 @@ class Gen2LongitudinalPolicy:
 
   def prepare_pid(self, pid, target: float, error: float, speed: float,
                   last_output: float, accel_limits: tuple[float, float], *,
-                  should_stop: bool = False, has_lead: bool | None = None) -> bool:
+                  should_stop: bool = False, has_lead: bool | None = None, sent_accel: float | None = None) -> bool:
     # LongControl hands the PID the raw error, so the filtered part of it is applied to the output in
     # shape_output instead: the P term is linear in the error, and the integrator averages the noise out.
     self.pid = pid
@@ -97,6 +106,9 @@ class Gen2LongitudinalPolicy:
       self.error_delta = 0.0
     else:
       self.error_delta = float(self.error_filter.update(float(error))) - float(error)
+    if mrcc_shares_pedals(sent_accel, last_output):
+      pid.i *= 1.0 - DT_CTRL / MRCC_BLEED_TAU
+      return True
     return False
 
   def shape_output(self, output: float, target: float, error: float, speed: float) -> float:
@@ -116,6 +128,10 @@ class Gen2LongitudinalPolicy:
         self.pid.i += floor - output
         output = floor
     return output
+
+
+def mrcc_shares_pedals(sent_accel, last_output) -> bool:
+  return sent_accel is not None and np.isfinite(sent_accel) and abs(float(sent_accel) - float(last_output)) > MRCC_SHARE_TOL
 
 
 def policy_for(cp):

@@ -26,6 +26,8 @@ class LongitudinalContext:
   profile_max_accel: float | None = None
   faster_takeoffs: bool = False
   force_stop_braking: bool = False
+  # carOutput's accel: what the car was actually sent last frame, another system's share included (CX-30 blended MRCC)
+  sent_accel: float | None = None
 
 
 class LongitudinalExtension:
@@ -138,8 +140,9 @@ class LongitudinalExtension:
       self.bolt_mode.update(context.experimental_mode, DT_CTRL)
     feedforward = (self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
                    if self.vehicle_policy is not None else a_target)
+    owner = {"sent_accel": context.sent_accel} if getattr(self.vehicle_policy, "tracks_sent_accel", False) else {}
     freeze_integrator = (self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
-                                                        should_stop=should_stop, has_lead=context.has_lead)
+                                                        should_stop=should_stop, has_lead=context.has_lead, **owner)
                          if self.vehicle_policy is not None else False)
     if self.stopping_policy is not None:
       feedforward, stop_freeze = self.stopping_policy.prepare_pid(pid, a_target, error, CS, context)

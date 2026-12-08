@@ -480,6 +480,10 @@ class Controls:
     # accel PID loop
     publish_takeoff_state = getattr(self.LoC, 'takeoff_starting', False)
     longitudinal_context = self.longitudinal_inputs.context(CC.longActive)
+    if CC.longActive and self.sm.valid['carOutput'] and self.sm.alive['carOutput']:
+      # What the car was really sent: lets a vehicle policy see another system driving the pedals (CX-30 MRCC)
+      from dataclasses import replace as _replace
+      longitudinal_context = _replace(longitudinal_context, sent_accel=float(self.sm['carOutput'].actuatorsOutput.accel))
     pid_accel_limits = self.CI.get_pid_accel_limits(
       self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS, faster_takeoffs=longitudinal_context.faster_takeoffs)
     from opendbc.car.tesla.preap.pedal_profile import accel_limits as preap_pedal_limits
