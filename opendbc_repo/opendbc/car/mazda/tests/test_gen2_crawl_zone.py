@@ -68,8 +68,10 @@ def test_a_launch_never_changes_hands():
   for _ in range(500):
     d.step(0., LongCtrlState.stopping, -0.5)
   for v in (0., 0.4, 1.5, OP_CRAWL_SPEED + 0.5):
-    sent = d.step(v, LongCtrlState.pid, 1.0, stock=op(-0.5))
-    assert d.cc.blend_coeff == 1. and sent == sent_as(1.0)
+    for _ in range(100):  # openpilot's own request, after the accel smoother's rise limit
+      sent = d.step(v, LongCtrlState.pid, 1.0, stock=op(-0.5))
+      assert d.cc.blend_coeff == 1. and sent >= op(-0.5)
+    assert sent == sent_as(1.0)
 
 
 def test_an_interrupted_launch_stays_openpilots():

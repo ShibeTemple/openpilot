@@ -44,8 +44,8 @@ def test_mrccs_pull_away_is_used_when_stronger_and_capped():
 
 def test_openpilots_own_stronger_request_is_kept():
   d = stopped(False)
-  sent = [accel(d.step(0., LongCtrlState.pid, 1.2)) for _ in range(20)]
-  assert sent[-1] == pytest.approx(1.2, abs=0.01)
+  sent = [accel(d.step(0., LongCtrlState.pid, 1.2)) for _ in range(100)]
+  assert min(sent[3:]) >= 0.5 - 1e-6 and sent[-1] == pytest.approx(1.2, abs=0.01)
 
 
 def test_floor_ends_once_rolling_or_stopping_again():

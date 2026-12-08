@@ -6,6 +6,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_driver_steer_torque_limits
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.mazda import mazdacan
+from opendbc.car.mazda.gen2_accel_smoothing import AccelSmoother
 from opendbc.car.mazda.values import CarControllerParams, Buttons, MazdaSafetyFlags
 from openpilot.common.realtime import ControlsTimer as Timer, DT_CTRL
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -59,6 +60,7 @@ class CarController(CarControllerBase):
     self.resume_timer = Timer(0.5)
     self.resume_last = False  # the RESUME bit last sent (the ACC message goes out at 50 Hz)
     self.launch_frames = 0
+    self.accel_smoother = AccelSmoother(DT_CTRL)
     self.launch_spent = False  # this go already had its LAUNCH_MAX_S; wait for a new stop or a new go
     self.cancel_delay = Timer(0.07) # 70ms delay to try to avoid a race condition with stock system
     self.acc_filter = FirstOrderFilter(0.0, .1, DT_CTRL, initialized=False)
@@ -171,9 +173,12 @@ class CarController(CarControllerBase):
       # how far apart the two commands are, in m/s^2, while there is a command to write
       acc_gap = None
 
+      if not CC.longActive:
+        self.accel_smoother.reset()
       if self.CP.openpilotLongitudinalControl and CC.longActive:
         stock_acc = CS.acc["ACCEL_CMD"]
-        op_acc = (CC.actuators.accel * ACCEL_CMD_SCALE) + 2000
+        op_accel = self.accel_smoother.update(float(CC.actuators.accel), CC.actuators.longControlState)
+        op_acc = (op_accel * ACCEL_CMD_SCALE) + 2000
         # stock reads a 4000 sentinel until MRCC engages, which is no request to measure against
         if CS.acc["ACC_ENABLED"]:
           acc_gap = abs(op_acc - stock_acc) / ACCEL_CMD_SCALE
