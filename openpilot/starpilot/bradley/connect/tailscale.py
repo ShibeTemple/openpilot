@@ -41,6 +41,11 @@ SOCKS = ("127.0.0.1", 1055)
 TAILSCALE_DNS = "100.100.100.100"
 TAILNET_PREFS = ("--accept-dns=true", "--accept-routes=true")  # see the module docstring
 PACKAGES = "https://pkgs.tailscale.com/stable/"
+PACKAGES_HOST = "pkgs.tailscale.com"
+# When the network's own DNS doesn't answer (a hotspot or Wi-Fi that just joined, a captive DNS), the download asks
+# these directly. The download is still checked against Tailscale's HTTPS certificate and published SHA-256.
+PUBLIC_DNS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
+DNS_RETRY_S = 2.0
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 
 
@@ -228,6 +233,85 @@ def resolve(name: str, timeout: float = 5.0) -> str | None:
     return None
 
 
+def public_lookup(name: str, servers=PUBLIC_DNS, timeout: float = 3.0) -> str | None:
+  """An IPv4 address for name straight from public DNS servers (UDP, then TCP), bypassing the system resolver."""
+  for server in servers:
+    qid, query = dns_query(name)
+    try:
+      with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.sendto(query, (server, 53))
+        answer = dns_answer(sock.recv(4096), qid)
+        if answer:
+          return answer
+    except OSError:
+      pass
+    try:
+      with socket.create_connection((server, 53), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        sock.sendall(struct.pack(">H", len(query)) + query)
+        size = struct.unpack(">H", _recv_exact(sock, 2))[0]
+        answer = dns_answer(_recv_exact(sock, size), qid)
+        if answer:
+          return answer
+    except (OSError, IndexError, struct.error):
+      pass
+  return None
+
+
+class _DownloadLookup:
+  """While installing: if the system can't look up pkgs.tailscale.com, wait once and retry, then ask public DNS.
+  Only that name is touched; every other lookup in the process goes to the original resolver unchanged."""
+
+  def __init__(self, host: str = PACKAGES_HOST):
+    self.host = host
+    self.address: str | None = None
+
+  def __enter__(self):
+    real = self.real = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kwargs):
+      if not (isinstance(host, str) and host.rstrip(".").lower() == self.host):
+        return real(host, *args, **kwargs)
+      if self.address is not None:
+        return real(self.address, *args, **kwargs)
+      try:
+        return real(host, *args, **kwargs)
+      except socket.gaierror:
+        time.sleep(DNS_RETRY_S)
+      try:
+        return real(host, *args, **kwargs)
+      except socket.gaierror:
+        address = public_lookup(self.host)
+        if address is None:
+          raise
+        self.address = address
+        return real(address, *args, **kwargs)
+
+    self.ours = getaddrinfo
+    socket.getaddrinfo = getaddrinfo
+    return self
+
+  def __exit__(self, *exc):
+    if socket.getaddrinfo is self.ours:  # leave a wrapper someone added since alone
+      socket.getaddrinfo = self.real
+    return False
+
+
+def install_error(e: BaseException) -> str:
+  """What the install dialog says: short enough to read on the device."""
+  import requests
+  text = str(e)
+  if isinstance(e, requests.ConnectionError):
+    if "NameResolution" in text or "resolve" in text:
+      return ("Can't look up pkgs.tailscale.com: this network's DNS isn't answering, and public DNS (1.1.1.1, 8.8.8.8) "
+              "is blocked too. Check the comma has internet (a hotspot may need a moment), then try again.")
+    return "Can't reach pkgs.tailscale.com. Check the comma has internet, then try again."
+  if isinstance(e, requests.Timeout):
+    return "pkgs.tailscale.com didn't answer in time. Try again."
+  return text[:200]
+
+
 def logout() -> None:
   try:
     _cli("logout", timeout=10.0)
@@ -237,6 +321,11 @@ def logout() -> None:
 
 def install(progress=None) -> str:
   """Download the latest stable static build into /data/tailscale. Returns the version. Raises on any failure."""
+  with _DownloadLookup():
+    return _install(progress)
+
+
+def _install(progress=None) -> str:
   import requests
   arch = ARCH.get(platform.machine().lower())
   if arch is None:

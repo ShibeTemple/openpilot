@@ -262,7 +262,7 @@ class BradleyNetwork:
         message = tr("Tailscale ") + version + tr(" installed. Tap SIGN IN when it shows.")
       except Exception as e:
         cloudlog.exception("bradley network: tailscale install failed")
-        message = tr("Tailscale install failed: ") + str(e)
+        message = tr("Tailscale install failed: ") + tailscale.install_error(e)
       self._busy, self._alert = "", message
     self._busy = "Tailscale: starting download"
     threading.Thread(target=work, daemon=True).start()

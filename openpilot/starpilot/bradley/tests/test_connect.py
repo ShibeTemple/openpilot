@@ -166,3 +166,33 @@ def test_comma_internal_goes_through_tailscale_by_address(store, monkeypatch):
 def test_tailscale_prefs_take_the_tailnets_dns_and_routes():
   from openpilot.starpilot.bradley.connect import tailscale
   assert tailscale.TAILNET_PREFS == ("--accept-dns=true", "--accept-routes=true")
+
+
+def test_install_falls_back_to_public_dns_for_the_download_only(monkeypatch):
+  import socket
+  from openpilot.starpilot.bradley.connect import tailscale
+  asked = []
+
+  def broken(host, *args, **kwargs):
+    asked.append(host)
+    if host == "pkgs.tailscale.com":
+      raise socket.gaierror(-3, "Temporary failure in name resolution")
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, 443))]
+
+  monkeypatch.setattr(socket, "getaddrinfo", broken)
+  monkeypatch.setattr(tailscale, "DNS_RETRY_S", 0.0)
+  monkeypatch.setattr(tailscale, "public_lookup", lambda name: "203.0.113.7")
+  with tailscale._DownloadLookup():
+    assert socket.getaddrinfo("pkgs.tailscale.com", 443)[0][4][0] == "203.0.113.7"
+    assert socket.getaddrinfo("pkgs.tailscale.com", 443)[0][4][0] == "203.0.113.7"  # remembered, no second lookup
+    assert socket.getaddrinfo("example.org", 443)[0][4][0] == "example.org"
+  assert asked == ["pkgs.tailscale.com", "pkgs.tailscale.com", "203.0.113.7", "203.0.113.7", "example.org"]
+  assert socket.getaddrinfo is broken  # restored
+
+
+def test_install_error_is_readable():
+  import requests
+  from openpilot.starpilot.bradley.connect import tailscale
+  e = requests.ConnectionError("HTTPSConnectionPool(host='pkgs.tailscale.com', port=443): Max retries exceeded "
+                               "(Caused by NameResolutionError(...Failed to resolve 'pkgs.tailscale.com'))")
+  assert tailscale.install_error(e).startswith("Can't look up pkgs.tailscale.com")
