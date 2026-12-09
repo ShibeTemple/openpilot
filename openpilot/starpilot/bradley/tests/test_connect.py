@@ -134,6 +134,66 @@ def _fake_socks_dns(answers: dict, seen: list):
   return server, ("127.0.0.1", server.getsockname()[1]), tailscale
 
 
+def _a_reply(ip: str) -> bytes:
+  import socket
+  import struct
+  question = b"\x05comma\x08internal\x00" + struct.pack(">HH", 1, 1)
+  cname = b"\xc0\x0c" + struct.pack(">HHIH", 5, 1, 60, 2) + b"\xc0\x0c"
+  a = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + socket.inet_aton(ip)
+  return struct.pack(">HHHHHH", 0, 0x8180, 1, 2, 0, 0) + question + cname + a
+
+
+def test_names_resolve_through_tailscaleds_own_resolver(monkeypatch, tmp_path):
+  """The LocalAPI answers with the raw DNS reply, base64 in JSON, over tailscaled's unix socket."""
+  import base64
+  import json
+  import socket
+  import threading
+  from openpilot.starpilot.bradley.connect import tailscale
+  sock_path = str(tmp_path / "ts.sock")
+  monkeypatch.setattr(tailscale, "socket_path", lambda: sock_path)
+  monkeypatch.setattr(tailscale, "_cli_dns", lambda name, timeout: pytest.fail("the LocalAPI answered"))
+  monkeypatch.setattr(tailscale, "_socks_connect", lambda *a: pytest.fail("the LocalAPI answered"))
+  asked = []
+  server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+  server.bind(sock_path)
+  server.listen()
+
+  def serve():
+    conn, _ = server.accept()
+    with conn:
+      request = b""
+      while b"\r\n\r\n" not in request:
+        request += conn.recv(4096)
+      asked.append(request.split(b"\r\n")[0].decode())
+      body = json.dumps({"bytes": base64.b64encode(_a_reply("100.109.45.11")).decode(), "resolvers": []}).encode()
+      conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+  threading.Thread(target=serve, daemon=True).start()
+  try:
+    assert tailscale.resolve("comma.internal") == "100.109.45.11"
+    assert asked == ["GET /localapi/v0/dns-query?name=comma.internal&type=A HTTP/1.1"]
+  finally:
+    server.close()
+
+
+def test_names_resolve_through_the_tailscale_cli_when_the_localapi_cant(monkeypatch):
+  import subprocess
+  from openpilot.starpilot.bradley.connect import tailscale
+  monkeypatch.setattr(tailscale, "socket_path", lambda: "/nonexistent/tailscaled.sock")
+  monkeypatch.setattr(tailscale, "_socks_connect", lambda *a: pytest.fail("the CLI answered"))
+  out = ("DNS query for \"comma.internal\" (A) using internal resolver:\n"
+         "Forwarding to resolver: [{Addr:100.109.45.11}]\n\n"
+         "Name                 TTL   Class   Type    Body\n"
+         "----                 ---   -----   ----    ----\n"
+         "comma.internal.      60    ClassINET TypeA  100.109.45.11\n")
+  monkeypatch.setattr(tailscale, "_cli", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+  assert tailscale.resolve("comma.internal") == "100.109.45.11"
+  monkeypatch.setattr(tailscale, "_cli", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "unknown command"))
+  monkeypatch.setattr(tailscale, "_socks_connect", lambda *a: (_ for _ in ()).throw(OSError("no proxy")))
+  assert tailscale.resolve("comma.internal") is None
+
+
 def _labels(data: bytes):
   i = 0
   while data[i]:
@@ -145,6 +205,8 @@ def test_names_only_the_tailnet_knows_resolve_through_tailscale(monkeypatch):
   seen = []
   server, addr, tailscale = _fake_socks_dns({"bradley-connect.comma.internal": "100.88.1.2"}, seen)
   monkeypatch.setattr(tailscale, "SOCKS", addr)
+  monkeypatch.setattr(tailscale, "_localapi_dns", lambda name, timeout: None)  # the last resort on its own
+  monkeypatch.setattr(tailscale, "_cli_dns", lambda name, timeout: None)
   try:
     assert tailscale.resolve("bradley-connect.comma.internal") == "100.88.1.2"
     assert seen == [("100.100.100.100", 53)]

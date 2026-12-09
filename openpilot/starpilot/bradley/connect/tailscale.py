@@ -195,12 +195,12 @@ def _skip_name(msg: bytes, i: int) -> int:
     i += 1 + length
 
 
-def dns_answer(msg: bytes, qid: int) -> str | None:
+def dns_answer(msg: bytes, qid: int | None) -> str | None:
   """The first A record in a DNS reply (CNAMEs before it are followed by the server's own answer section)."""
   if len(msg) < 12:
     return None
   rid, flags, qd, an = struct.unpack(">HHHH", msg[:8])
-  if rid != qid or flags & 0x000F:  # wrong reply, or an error (NXDOMAIN, SERVFAIL, ...)
+  if (qid is not None and rid != qid) or flags & 0x000F:  # wrong reply, or an error (NXDOMAIN, SERVFAIL, ...)
     return None
   i = 12
   for _ in range(qd):
@@ -215,13 +215,69 @@ def dns_answer(msg: bytes, qid: int) -> str | None:
   return None
 
 
+def _localapi_dns(name: str, timeout: float) -> str | None:
+  """tailscaled's own resolver (split DNS included), over its LocalAPI: what `tailscale dns query` asks (1.76+)."""
+  import base64
+  import http.client
+  import urllib.parse
+
+  class _Unix(http.client.HTTPConnection):
+    def connect(self):
+      self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+      self.sock.settimeout(timeout)
+      self.sock.connect(socket_path())
+
+  conn = _Unix("local-tailscaled.sock", timeout=timeout)
+  try:
+    conn.request("GET", "/localapi/v0/dns-query?" + urllib.parse.urlencode({"name": name, "type": "A"}),
+                 headers={"Host": "local-tailscaled.sock"})
+    response = conn.getresponse()
+    if response.status != 200:
+      return None
+    reply = json.loads(response.read())
+  finally:
+    conn.close()
+  raw = reply.get("bytes", reply.get("Bytes")) if isinstance(reply, dict) else None
+  if not isinstance(raw, str):
+    return None
+  return dns_answer(base64.b64decode(raw), None)
+
+
+def _cli_dns(name: str, timeout: float) -> str | None:
+  """`tailscale dns query <name> A`: the answer lines start with the name."""
+  out = _cli("dns", "query", name, "A", timeout=timeout)
+  if out.returncode != 0:
+    return None
+  for line in out.stdout.splitlines():
+    fields = line.split()
+    if fields and fields[0].rstrip(".").lower() == name.rstrip(".").lower():
+      for field in reversed(fields):
+        try:
+          if ipaddress.ip_address(field).version == 4:
+            return field
+        except ValueError:
+          continue
+  return None
+
+
 def resolve(name: str, timeout: float = 5.0) -> str | None:
-  """An IPv4 address for name from Tailscale's resolver (the tailnet's DNS settings), or None."""
+  """An IPv4 address for name from Tailscale's resolver (the tailnet's DNS settings), or None.
+
+  2026-12-09 on the comma: DNS to 100.100.100.100 through the SOCKS5 proxy found nothing for comma.internal although the
+  tailnet sends .internal to the server's DNS, while the server's Tailscale address paired. So tailscaled's LocalAPI
+  (its own resolver) comes first, then the CLI, then the SOCKS5 path."""
   try:
     ipaddress.ip_address(name)
     return name
   except ValueError:
     pass
+  for ask in (_localapi_dns, _cli_dns):
+    try:
+      ip = ask(name, timeout)
+      if ip:
+        return ip
+    except (OSError, ValueError, KeyError, IndexError, struct.error, UnicodeError, subprocess.TimeoutExpired):
+      pass
   try:
     qid, query = dns_query(name)
     with _socks_connect(TAILSCALE_DNS, 53, timeout) as sock:
