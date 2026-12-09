@@ -96,7 +96,7 @@ function page(main, drive, tl, shell, query) {
     onclick: () => toggleHD() }, 'HD') : null;
   const player = h('div', { class: 'player', tabindex: '-1' });
   if (hasVideo) {
-    video.src = `${base}/video.mp4`;
+    video.src = videoUrl('sd');
     player.append(video, hud, h('div', { class: 'player-top-right' }, hdBtn),
       h('button', { class: 'big-play', 'aria-label': 'Play', onclick: () => togglePlay() }, icon('play')),
       h('div', { class: 'controls' }, playBtn,
@@ -106,7 +106,7 @@ function page(main, drive, tl, shell, query) {
     video.addEventListener('play', () => { st.playing = true; player.classList.add('playing'); playBtn.replaceChildren(icon('pause')); loop(); });
     video.addEventListener('pause', () => { st.playing = false; player.classList.remove('playing'); playBtn.replaceChildren(icon('play')); syncFromVideo(); });
     video.addEventListener('ended', () => { st.playing = false; player.classList.remove('playing'); playBtn.replaceChildren(icon('play')); });
-    video.addEventListener('seeked', () => { if (!st.playing) syncFromVideo(); });
+    video.addEventListener('seeked', () => { seekFellShort(); if (!st.playing) syncFromVideo(); });
     video.addEventListener('click', () => togglePlay());
     video.addEventListener('dblclick', () => toggleFullscreen());
     video.addEventListener('error', () => {
@@ -188,13 +188,30 @@ function page(main, drive, tl, shell, query) {
   // time
   function clamp(t) { return Math.max(0, Math.min(T, t)); }
 
+  // the file's version in its URL: the video is rebuilt as segments arrive, and a browser that kept byte ranges of an
+  // earlier, shorter build would otherwise play (and seek in) that one
+  function videoUrl(q) {
+    const len = q === 'hd' ? drive.hd : drive.video;
+    return `${base}/${q === 'hd' ? 'hd' : 'video'}.mp4${len ? `?v=${Math.round(len * 1000)}` : ''}`;
+  }
+
+  let seekWant = null, seekWarned = false;
   function seek(t) {
     st.cur = clamp(t);
     if (hasVideo) {
       const v = vmap.toVideo(st.cur);
-      if (Number.isFinite(v)) video.currentTime = Math.max(0, v);
+      if (Number.isFinite(v)) { seekWant = Math.max(0, v); video.currentTime = seekWant; }
     }
     update();
+  }
+
+  function seekFellShort() {  // the browser put the video somewhere else than asked: say so once rather than jump silently
+    const want = seekWant;
+    seekWant = null;
+    if (want === null || seekWarned || Math.abs(video.currentTime - want) < 3) return;
+    seekWarned = true;
+    const dur = Number.isFinite(video.duration) ? `${Math.round(video.duration)} s` : 'unknown';
+    toast(`The video would not seek to ${Math.round(want)} s (it landed at ${Math.round(video.currentTime)} s, the browser reports ${dur} of video). Reload the page; if it keeps happening, tell Claude which browser this is.`, { bad: true });
   }
 
   function syncFromVideo() {
@@ -240,7 +257,7 @@ function page(main, drive, tl, shell, query) {
     vmap = makeMap(st.quality === 'hd' ? drive.hd_map : drive.video_map);
     hdBtn.classList.toggle('on', st.quality === 'hd');
     hdBtn.setAttribute('aria-pressed', String(st.quality === 'hd'));
-    video.src = `${base}/${st.quality === 'hd' ? 'hd' : 'video'}.mp4`;
+    video.src = videoUrl(st.quality);
     video.addEventListener('loadedmetadata', () => {
       video.currentTime = Math.max(0, vmap.toVideo(keep));
       if (wasPlaying) video.play().catch(() => {});

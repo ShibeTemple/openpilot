@@ -157,6 +157,12 @@ def test_pair_sync_browse_download(server, browser, device):
   assert len(timeline["engaged"]) == 6  # each 6 s segment: engaged, a second off after the takeover, engaged again
   video = browser.get(f"{browser.base}/api/v1/drives/{drive['id']}/video.mp4", headers={"Range": "bytes=0-99"})
   assert video.status_code == 206 and len(video.content) == 100
+  # a seek from a browser that accepts gzip: the bytes asked for, uncompressed, with their length (gzip broke seeking)
+  size = int(video.headers["content-range"].split("/")[1])
+  seek = browser.get(f"{browser.base}/api/v1/drives/{drive['id']}/video.mp4?v=1",
+                     headers={"Range": f"bytes={size // 2}-", "Accept-Encoding": "gzip, deflate, br"})
+  assert seek.status_code == 206 and "content-encoding" not in seek.headers
+  assert int(seek.headers["content-length"]) == size - size // 2 == len(seek.content)
 
   # ask for full-resolution video: the device sends fcamera on its next sync
   for idx in range(3):

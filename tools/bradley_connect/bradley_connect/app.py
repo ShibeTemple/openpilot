@@ -305,9 +305,34 @@ LOGIN_ROUTES = [
 ]
 
 
+# already compressed, or served in byte ranges: gzip would only cost CPU, and on a ranged reply (a video seek) it drops the
+# Content-Length and sends compressed bytes under a Content-Range for the raw file, which a player can't use
+NO_GZIP_SUFFIXES = (".mp4", ".jpg", ".jpeg", ".png", ".zip", ".zst", ".bz2", ".ts", ".hevc", ".npz")
+
+
+class Compress:
+  """GZip for the pages and JSON, never for media, downloads or ranged requests."""
+
+  def __init__(self, app, minimum_size: int = 2048):
+    self.app = app
+    self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+  async def __call__(self, scope, receive, send):
+    if scope["type"] == "http" and not _skip_gzip(scope):
+      return await self.gzip(scope, receive, send)
+    return await self.app(scope, receive, send)
+
+
+def _skip_gzip(scope) -> bool:
+  path = scope.get("path", "").lower()
+  if path.endswith(NO_GZIP_SUFFIXES) or "/raw/" in path or "/download" in path:
+    return True
+  return any(k.lower() == b"range" for k, _v in scope.get("headers", []))
+
+
 def web_app(login: bool = False) -> Starlette:
   routes = DEVICE_ROUTES + (LOGIN_ROUTES if login else []) + API_ROUTES + UI_ROUTES
-  return Starlette(routes=routes, middleware=[Middleware(Guard, login=login), Middleware(GZipMiddleware, minimum_size=2048)])
+  return Starlette(routes=routes, middleware=[Middleware(Guard, login=login), Middleware(Compress, minimum_size=2048)])
 
 
 def https_app() -> Starlette:
