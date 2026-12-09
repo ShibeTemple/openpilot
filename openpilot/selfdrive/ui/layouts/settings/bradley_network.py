@@ -182,8 +182,8 @@ class BradleyNetwork:
         return
       self._ask_code(self._keyboard.text.strip())
     self._keyboard.reset(min_text_size=1)
-    self._keyboard.set_title(tr("Bradley Connect server"), tr("e.g. bradley-connect.comma.internal or 192.168.1.20:8640"))
-    self._keyboard.set_text(connect_config.load()["server"].split("://", 1)[-1])
+    self._keyboard.set_title(tr("Bradley Connect server"), tr("e.g. 100.109.45.11:8444, comma.internal or 192.168.1.20:8640"))
+    self._keyboard.set_text(connect_config.suggested_server())
     self._keyboard.set_callback(entered)
     gui_app.push_widget(self._keyboard)
 

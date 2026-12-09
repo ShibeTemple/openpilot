@@ -293,6 +293,12 @@ def pair(server: str, code: str) -> dict:
     return config.save(server=base, token=str(reply["token"]), device_id=str(reply["device_id"]), pin=pin,
                        server_name=str(reply.get("server_name") or ""), paired_at=int(time.time()))  # noqa: TID251 wall-clock
   hint = "" if tailscale else " If it is only on your tailnet, turn on Tailscale on this screen first."
+  host = urlsplit(candidates[0]).hostname or ""
+  if tailscale and "." in host and not _is_ip(host) and not host.endswith(".ts.net") and not _system_resolves(host):
+    from openpilot.starpilot.bradley.connect import tailscale as ts
+    if ts.resolve(host) is None:
+      hint += (f" Neither this Wi-Fi's DNS nor Tailscale's knows {host}: use the server's Tailscale address instead "
+               f"(e.g. {config.SUGGESTED_SERVER}), or have the tailnet's DNS answer for it.")
   if unreachable:
     hint += " (" + "; ".join(unreachable) + ".) If the server is published on its own port, add it, e.g. comma.internal:8444."
   raise RuntimeError("Can't reach the server at " + " or ".join(candidates) + "." + hint)

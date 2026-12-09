@@ -22,6 +22,18 @@ def path() -> str:
   return os.path.join(os.path.dirname(bradley.settings_path()), NAME)
 
 
+# Bradley's server, prefilled in SET UP (still editable): its Tailscale address and HTTPS port. Verified by the server's
+# admin 2026-12-08: the certificate covers this address, and an address needs no DNS. comma.internal needs a resolver
+# that knows .internal, which home Wi-Fi doesn't have and the tailnet may not give the comma.
+SUGGESTED_SERVER = "100.109.45.11:8444"
+
+
+def suggested_server() -> str:
+  """What SET UP starts with: the saved server, else SUGGESTED_SERVER."""
+  saved = load()["server"]
+  return saved.split("://", 1)[-1] if saved else SUGGESTED_SERVER
+
+
 def load() -> dict:
   value = dict(DEFAULTS)
   try:

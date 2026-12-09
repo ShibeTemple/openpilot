@@ -294,3 +294,24 @@ def test_pairing_moves_past_an_address_that_only_answers_502(store, monkeypatch)
   with pytest.raises(RuntimeError, match="Can't reach the server.*answered 502.*comma.internal:8444"):
     daemon.pair("comma.internal", "ABCD1234")
   assert calls == ["https://comma.internal", "http://comma.internal:8640"]
+
+
+def test_set_up_starts_with_bradleys_server_until_one_is_saved(store):
+  assert config.suggested_server() == config.SUGGESTED_SERVER
+  assert config.server_candidates(config.SUGGESTED_SERVER) == ["https://100.109.45.11:8444", "http://100.109.45.11:8444"]
+  config.save(server="https://bc.example.com:8444")
+  assert config.suggested_server() == "bc.example.com:8444"
+
+
+def test_pairing_says_when_no_resolver_knows_the_name(store, monkeypatch):
+  import requests
+  from openpilot.starpilot.bradley.connect import tailscale
+  config.save(tailscale=True)
+  monkeypatch.setattr(daemon, "_system_resolves", lambda host: False)
+  monkeypatch.setattr(tailscale, "resolve", lambda host: None)
+
+  def gone(self, *a, **k):
+    raise requests.ConnectionError("no such host")
+  monkeypatch.setattr(daemon.Client, "json", gone)
+  with pytest.raises(RuntimeError, match="Neither this Wi-Fi's DNS nor Tailscale's knows comma.internal.*100.109.45.11:8444"):
+    daemon.pair("comma.internal", "ABCD1234")
