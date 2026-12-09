@@ -196,3 +196,101 @@ def test_install_error_is_readable():
   e = requests.ConnectionError("HTTPSConnectionPool(host='pkgs.tailscale.com', port=443): Max retries exceeded "
                                "(Caused by NameResolutionError(...Failed to resolve 'pkgs.tailscale.com'))")
   assert tailscale.install_error(e).startswith("Can't look up pkgs.tailscale.com")
+
+
+@pytest.fixture
+def named_site(tmp_path):
+  """An HTTPS site that, like Nginx Proxy Manager on 443, refuses a handshake that doesn't name it, and replies with the
+  Host it was asked for."""
+  import http.server
+  import json
+  import ssl
+  import subprocess
+  import threading
+  key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+  subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=comma.internal",
+                  "-keyout", str(key), "-out", str(crt)], check=True, capture_output=True)
+  ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+  ctx.load_cert_chain(str(crt), str(key))
+  ctx.sni_callback = lambda sock, name, _: None if name == "comma.internal" else ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
+
+  class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+      self.rfile.read(int(self.headers.get("Content-Length") or 0))
+      body = json.dumps({"host": self.headers.get("Host")}).encode()
+      self.send_response(200)
+      self.send_header("Content-Type", "application/json")
+      self.send_header("Content-Length", str(len(body)))
+      self.end_headers()
+      self.wfile.write(body)
+
+    def log_message(self, *args):
+      pass
+
+  server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+  server.socket = ctx.wrap_socket(server.socket, server_side=True)
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+  try:
+    yield server.server_address[1]
+  finally:
+    server.shutdown()
+
+
+def test_reached_by_address_the_site_is_still_asked_for_by_name(store, named_site):
+  """Through Tailscale, comma.internal is reached at its address; the proxy on 443 still needs the name (SNI, Host)."""
+  for insecure in (True, False):
+    client = daemon.Client({"server": "https://comma.internal", "token": "", "tailscale": False,
+                            "pin": "" if insecure else "00" * 32}, insecure=insecure)
+    client._base_for = lambda proxies: f"https://127.0.0.1:{named_site}"
+    if insecure:
+      assert client.json("POST", "/api/device/pair", {}) == {"host": "comma.internal"}
+    else:  # the pinned adapter names the site too: the handshake gets as far as the (wrong) pin
+      with pytest.raises(Exception, match="(?i)fingerprint"):
+        client.json("POST", "/api/device/pair", {})
+
+
+def test_tailscales_502_is_a_failed_route_not_a_server_error(store, monkeypatch):
+  import requests
+
+  class Reply:
+    def __init__(self, status):
+      self.status_code, self.content = status, b"{}"
+
+    def json(self):
+      return {}
+
+    def raise_for_status(self):
+      if self.status_code >= 400:
+        raise requests.HTTPError(response=self)
+
+  client = daemon.Client({"server": "https://comma.internal", "token": "", "tailscale": False})
+  client.routes = [{"https": "socks5h://127.0.0.1:1055"}, None]
+  client._base_for = lambda proxies: "https://comma.internal"
+  answers = iter([Reply(502), Reply(200)])
+  monkeypatch.setattr(client.session, "request", lambda *a, **k: next(answers))
+  assert client.request("POST", "/x").status_code == 200  # the direct route answered
+  client.routes = [{"https": "socks5h://127.0.0.1:1055"}, None]
+  answers = iter([Reply(502)])
+
+  def gone(*a, **k):
+    try:
+      return next(answers)
+    except StopIteration:
+      raise requests.ConnectionError("no such host") from None
+  monkeypatch.setattr(client.session, "request", gone)
+  assert client.request("POST", "/x").status_code == 502  # nothing else answered: report what Tailscale said
+
+
+def test_pairing_moves_past_an_address_that_only_answers_502(store, monkeypatch):
+  import requests
+  calls = []
+
+  def fake_json(self, method, path, payload=None, **kwargs):
+    calls.append(self.base)
+    response = requests.Response()
+    response.status_code = 502
+    raise requests.HTTPError(response=response)
+  monkeypatch.setattr(daemon.Client, "json", fake_json)
+  with pytest.raises(RuntimeError, match="Can't reach the server.*answered 502.*comma.internal:8444"):
+    daemon.pair("comma.internal", "ABCD1234")
+  assert calls == ["https://comma.internal", "http://comma.internal:8640"]

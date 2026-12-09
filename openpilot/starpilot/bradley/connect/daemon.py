@@ -72,17 +72,26 @@ def cert_problem(error: BaseException) -> bool:
 
 
 class _PinnedAdapter(HTTPAdapter):
-  """HTTPS that accepts exactly one certificate, by its SHA-256, whoever signed it and whatever name it carries."""
+  """HTTPS that accepts exactly one certificate, by its SHA-256, whoever signed it and whatever name it carries (no pin:
+  the usual checks). `server_name` is sent as the TLS server name (SNI) even when the comma connects by address: a
+  reverse proxy on 443 (Nginx Proxy Manager) picks the site by that name and refuses a handshake without one."""
 
-  def __init__(self, pin: str):
+  def __init__(self, pin: str = "", server_name: str | None = None):
     self.pin = pin
+    self.server_name = server_name
     super().__init__()
 
+  def _tls_kwargs(self) -> dict:
+    kwargs = {"assert_fingerprint": self.pin} if self.pin else {}
+    if self.server_name:
+      kwargs["server_hostname"] = self.server_name
+    return kwargs
+
   def init_poolmanager(self, *args, **kwargs):
-    super().init_poolmanager(*args, **kwargs, assert_fingerprint=self.pin)
+    super().init_poolmanager(*args, **kwargs, **self._tls_kwargs())
 
   def proxy_manager_for(self, proxy, **proxy_kwargs):
-    return super().proxy_manager_for(proxy, **proxy_kwargs, assert_fingerprint=self.pin)
+    return super().proxy_manager_for(proxy, **proxy_kwargs, **self._tls_kwargs())
 
 
 class Client:
@@ -133,11 +142,16 @@ class Client:
     session.headers.update({"User-Agent": USER_AGENT})
     if with_token and self.token:
       session.headers["Authorization"] = f"Bearer {self.token}"
+    host = urlsplit(self.base).hostname or ""
+    server_name = host if host and not _is_ip(host) else None
     if pin and not self.insecure:
-      session.mount("https://", _PinnedAdapter(pin))
+      session.mount("https://", _PinnedAdapter(pin, server_name))
       session.verify = False  # the pin replaces the CA check (and the name check)
-    elif self.insecure:
-      session.verify = False
+    else:
+      if server_name:
+        session.mount("https://", _PinnedAdapter("", server_name))
+      if self.insecure:
+        session.verify = False
     return session
 
   @property
@@ -146,14 +160,23 @@ class Client:
 
   def _send(self, session: requests.Session, method: str, path: str, timeout, **kwargs) -> requests.Response:
     error: Exception | None = None
+    fallback: requests.Response | None = None
     for proxies in list(self.routes):
       try:
         body = kwargs.get("data")
         if hasattr(body, "seek"):
           body.seek(0)
+        base = self._base_for(proxies)
+        headers = dict(kwargs.pop("headers", None) or {})
+        if base != self.base:  # reached by address: still ask for the site by its name (virtual hosts)
+          headers.setdefault("Host", urlsplit(self.base).netloc)
         with warnings.catch_warnings():
           warnings.simplefilter("ignore", InsecureRequestWarning)  # pinned or proved: not unchecked
-          response = session.request(method, self._base_for(proxies) + path, proxies=proxies, timeout=timeout, **kwargs)
+          response = session.request(method, base + path, proxies=proxies, timeout=timeout, headers=headers or None,
+                                     **kwargs)
+        if proxies is not None and response.status_code == 502 and len(self.routes) > 1 and proxies is not self.routes[-1]:
+          fallback = response  # Tailscale's proxy answers a failed dial with 502: try the other route, else report it
+          continue
         if proxies is not self.routes[0]:  # use the route that worked first next time
           self.routes.remove(proxies)
           self.routes.insert(0, proxies)
@@ -164,6 +187,8 @@ class Client:
         error = e
       except (requests.ConnectionError, requests.Timeout) as e:
         error = e
+    if fallback is not None:
+      return fallback
     raise error if error is not None else requests.ConnectionError("no route to the server")
 
   def request(self, method: str, path: str, timeout=(8, 60), **kwargs) -> requests.Response:
@@ -237,6 +262,7 @@ def pair(server: str, code: str) -> dict:
     raise RuntimeError(str(e)) from e
   body = {"code": code.strip().upper().replace(" ", ""), "name": "comma", **device_info()}
   tailscale = config.load()["tailscale"]
+  unreachable: list[str] = []
   for base in candidates:
     pin = ""
     try:
@@ -254,6 +280,9 @@ def pair(server: str, code: str) -> dict:
                              "Is this Bradley Connect?") from e
     except requests.HTTPError as e:
       status = e.response.status_code if e.response is not None else 0
+      if status in (502, 504):  # a proxy (Tailscale's, or the server's) couldn't reach it this way: try the next address
+        unreachable.append(f"{base} answered {status}")
+        continue
       raise RuntimeError("That pairing code is wrong or expired" if status in (400, 403, 404) else f"Server error {status}") from e
     except (requests.ConnectionError, requests.Timeout):
       continue  # try the next address
@@ -264,6 +293,8 @@ def pair(server: str, code: str) -> dict:
     return config.save(server=base, token=str(reply["token"]), device_id=str(reply["device_id"]), pin=pin,
                        server_name=str(reply.get("server_name") or ""), paired_at=int(time.time()))  # noqa: TID251 wall-clock
   hint = "" if tailscale else " If it is only on your tailnet, turn on Tailscale on this screen first."
+  if unreachable:
+    hint += " (" + "; ".join(unreachable) + ".) If the server is published on its own port, add it, e.g. comma.internal:8444."
   raise RuntimeError("Can't reach the server at " + " or ".join(candidates) + "." + hint)
 
 
