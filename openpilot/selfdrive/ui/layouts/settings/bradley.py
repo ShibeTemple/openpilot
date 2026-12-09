@@ -100,6 +100,10 @@ LIVE_DISPLAY_TOGGLES = (
    "<li><b>Clean curves:</b> share of curves taken with none of those</li>" +
    "<li><b>Torque limit:</b> how often the Mazda's torque rate limit held the steering back</li></ul>" +
    "Each drive's counts are also saved with the drive for Bradley Connect."),
+  (bradley.CAR_BARS,
+   "Car Distance Bars",
+   "Beside openpilot's following-distance bars (bottom left), a second set showing the car's own distance " +
+   "setting: 1 to 4 bars, as on the dash, with a small MRCC label. Hidden while MRCC is off."),
   (bradley.INFO_LINE,
    "Onroad Info Line",
    "One small line at the top of the driving screen: lateral tune · gas/brake mode and tune · following " +
@@ -777,5 +781,67 @@ def _render_info_line(content: rl.Rectangle) -> None:
     y = content.y + 4
     rl.draw_rectangle_rounded(rl.Rectangle(x - 16, y - 2, w + 32, size + 8), 0.5, 8, rl.Color(0, 0, 0, 120))
     rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0, rl.Color(255, 255, 255, 200))
+  except Exception:  # display only
+    pass
+
+
+# ---- the car's distance bars beside openpilot's following-distance widget (bottom left) ---------------------------
+CAR_BAR_GAP = 16
+_bars_cache = {"t": -10.0, "bars": None, "settings_t": -10.0, "enabled": False}
+
+
+def _car_bars():
+  now = time.monotonic()
+  if now - _bars_cache["settings_t"] >= 1.0:
+    try:
+      _bars_cache["enabled"] = bool(bradley.load()[bradley.CAR_BARS])
+    except Exception:
+      _bars_cache["enabled"] = False
+    _bars_cache["settings_t"] = now
+  if not _bars_cache["enabled"]:
+    return None
+  if now - _bars_cache["t"] >= 0.1:
+    from openpilot.starpilot.bradley.follow_distance import read_bars
+    _bars_cache["bars"], _bars_cache["t"] = read_bars(), now
+  return _bars_cache["bars"]
+
+
+def _car_bars_rect(state, rect: rl.Rectangle) -> rl.Rectangle:
+  """Right of openpilot's widget, or right of the driver-monitor icon when that sits on the same row."""
+  from openpilot.starpilot.ui.onroad_customization import placement, widget_size
+  x = rect.x + rect.width + CAR_BAR_GAP
+  try:
+    monitor = placement(state.customization, "large", "driver_monitor")
+    if monitor["enabled"]:
+      w, h = widget_size(state.customization, "large", "driver_monitor")
+      if monitor["x"] + w > rect.x and monitor["x"] < x + rect.width and monitor["y"] < rect.y + rect.height and \
+         monitor["y"] + h > rect.y:
+        x = monitor["x"] + w + CAR_BAR_GAP
+  except Exception:
+    pass
+  return rl.Rectangle(x, rect.y, rect.width, rect.height)
+
+
+def render_car_bars(widget, state, rect: rl.Rectangle, alpha: float) -> None:
+  """Same car icon and scale as openpilot's bars; four bars, lit up to the car's setting, and an MRCC label."""
+  try:
+    bars = _car_bars()
+    if not bars or alpha <= 0.01:
+      return
+    box = _car_bars_rect(state, rect)
+    widget._draw_centered(widget._lead_car[0], box, 100, 0.9 * alpha)
+    padding = box.width / 15
+    scale = min((box.width - padding) / 76, (box.height - padding) / 94)
+    cx, cy0 = box.x + box.width / 2, box.y + box.height / 2
+    for i, (y, w, h) in enumerate(((118, 26, 6), (129, 34, 7), (140, 42, 8), (152, 50, 9))):
+      on = i < bars
+      color = rl.Color(255, 255, 255, round(255 * alpha * (0.9 if on else 0.3)))
+      bw, bh = w * scale, h * scale
+      rl.draw_rectangle_rounded(rl.Rectangle(cx - bw / 2, cy0 + (y - 126) * scale - bh / 2, bw, bh), 1.0, 6, color)
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    size = max(14, int(15 * scale))
+    tw = measure_text_cached(font, "MRCC", size).x
+    rl.draw_text_ex(font, "MRCC", rl.Vector2(cx - tw / 2, cy0 + (166 - 126) * scale), size, 0,
+                    rl.Color(OWNER_MRCC_COLOR.r, OWNER_MRCC_COLOR.g, OWNER_MRCC_COLOR.b, round(230 * alpha)))
   except Exception:  # display only
     pass

@@ -6,11 +6,15 @@ drive), LongitudinalPersonality is set to match, which selfdrived picks up withi
   1 bar  -> aggressive
   2 bars -> standard
   3 bars -> relaxed
-  4 bars -> relaxed, and experimental mode (the existing stalk demand, starpilot/car/mazda/dashboard.py)
+  4 bars -> relaxed (and experimental mode with 4 Bars = Experimental on, starpilot/car/mazda/dashboard.py)
 A personality picked in Settings holds until the bars next change. MRCC off (setting 0) changes nothing.
+
+Also publishes the car's bars for the onroad widget beside openpilot's following-distance bars (BARS_PATH).
 
 Hook: selfdrive/car/card.py, after the Mazda companion is composed.
 """
+import os
+import tempfile
 import time
 
 from opendbc.car.mazda import bradley
@@ -49,10 +53,48 @@ class FollowDistanceSync:
     return personality
 
 
+# ---- the car's bars, for the onroad widget beside openpilot's following-distance bars ---------------------------------
+BARS_PATH = os.path.join("/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir(), "bradley_car_bars")
+BARS_HEARTBEAT_S = 1.0
+BARS_STALE_S = 2.5
+_bars_last = {"value": None, "t": -10.0}
+
+
+def publish_bars(setting) -> None:
+  """card: the car's distance bars (1-4), or 0 with MRCC off, to a RAM file the UI reads. Display only."""
+  try:
+    bars = bradley.DISTANCE_BARS.get(int(setting), 0)
+    now = time.monotonic()
+    if bars == _bars_last["value"] and now - _bars_last["t"] < BARS_HEARTBEAT_S:
+      return
+    tmp = BARS_PATH + ".tmp"
+    with open(tmp, "w") as f:
+      f.write(f"{now:.3f} {bars}")
+    os.replace(tmp, BARS_PATH)
+    _bars_last["value"], _bars_last["t"] = bars, now
+  except Exception:
+    pass
+
+
+def read_bars() -> int | None:
+  """The car's distance bars (1-4), 0 with MRCC off, or None when card isn't reporting."""
+  try:
+    with open(BARS_PATH) as f:
+      stamp, bars = f.read().split()
+    if time.monotonic() - float(stamp) > BARS_STALE_S:
+      return None
+    return int(bars)
+  except (OSError, ValueError):
+    return None
+
+
 def sync(owner, CP, car_state) -> None:
   """card: never raises into the control loop."""
   try:
-    if CP.carFingerprint != CAR.MAZDA_CX_30 or not CP.openpilotLongitudinalControl:
+    if CP.carFingerprint != CAR.MAZDA_CX_30:
+      return
+    publish_bars(getattr(car_state, "distance_setting", 0))
+    if not CP.openpilotLongitudinalControl:
       return
     syncer = getattr(owner, "bradley_follow_sync", None)
     if syncer is None:

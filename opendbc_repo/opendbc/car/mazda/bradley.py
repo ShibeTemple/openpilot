@@ -84,6 +84,8 @@ BRADLEY_DISPLAY = "BradleyDisplay"
 GHOST_MODE = "GhostMode"
 # onroad: a column beside the developer sidebar with learned values and steering-correction counts. Read live.
 STEER_COLUMN = "BradleySteerColumn"
+# onroad: the car's distance bars beside openpilot's following-distance bars (bottom left). Read live.
+CAR_BARS = "BradleyCarBars"
 # onroad: one small line at the top of the screen with the tune, gas/brake mode and following settings. Read live.
 INFO_LINE = "BradleyInfoLine"
 # onroad: a white bar across the path where the steering controller looks ahead to (the model's action time). Read live.
@@ -104,6 +106,7 @@ DEFAULTS = {
   STEER_COLUMN: True,
   LOOKAHEAD_BAR: True,
   INFO_LINE: True,
+  CAR_BARS: True,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
