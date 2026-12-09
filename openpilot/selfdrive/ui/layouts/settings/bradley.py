@@ -93,8 +93,10 @@ STATUS_DESCRIPTION = (
   "<ul><li><b>Green:</b> everything is in effect, or, with the car off, your changes load by themselves when the car " +
   "starts</li>" +
   "<li><b>Yellow, restart needed:</b> the car is on and openpilot is still running older settings. RESTART restarts " +
-  "openpilot (a few seconds, disengages); REBOOT restarts the whole device.</li>" +
+  "openpilot (a few seconds, disengages).</li>" +
   "<li><b>Red, reboot needed:</b> Ghost Mode changed. It is set when the device boots.</li></ul>" +
+  "REBOOT restarts the whole device, with the car off only: rebooting while the car runs makes the car show " +
+  "warning lights until it is switched off and on." +
   "The onroad steering column and lookahead bar change right away.")
 
 LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES)
@@ -190,13 +192,18 @@ def _reboot() -> None:
   Params().put_bool("DoReboot", True, block=True)
 
 
+REBOOT_CAR_ON = ("Turn the car off before rebooting.\n\nWhile the car runs, the comma stands in for some of its " +
+                 "messages (cruise, steering). Rebooting then can leave the car showing warning lights until it is " +
+                 "switched off and on. To apply settings with the car on, use RESTART.")
+
+
 def _confirm_reboot() -> None:
   from openpilot.selfdrive.ui.ui_state import ui_state
-  if ui_state.started:
-    _confirm("Reboot the device now?\n\nThe car is on: openpilot is off for about a minute while it reboots.",
-             "REBOOT", _reboot)
-  else:
-    _confirm("Reboot the device now?", "REBOOT", _reboot)
+  if ui_state.started:  # car on: never reboot from here (2026-12-09: every dashboard light, stuck on the logo)
+    from openpilot.system.ui.widgets.confirm_dialog import alert_dialog
+    gui_app.push_widget(alert_dialog(tr(REBOOT_CAR_ON)))
+    return
+  _confirm("Reboot the device now?", "REBOOT", _reboot)
 
 
 def _status_row(row):
