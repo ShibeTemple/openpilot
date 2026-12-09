@@ -70,11 +70,12 @@ def record_boot() -> None:
     pass
 
 
-def record_drive() -> None:
-  """card, at drive start: the drive-level settings these onroad processes run with."""
+def record_drive(fingerprint: str = "") -> None:
+  """card, at drive start: the drive-level settings these onroad processes run with, and which car this is."""
   try:
     settings = bradley.load()
-    _write(DRIVE_PATH, {**{k: settings[k] for k in DRIVE_KEYS}, "pid": os.getpid(), "t": time.time()})  # noqa: TID251 wall-clock
+    _write(DRIVE_PATH, {**{k: settings[k] for k in DRIVE_KEYS}, "car": str(fingerprint), "pid": os.getpid(),
+                        "t": time.time()})  # noqa: TID251 wall-clock
   except Exception:
     pass
 
@@ -95,6 +96,12 @@ def running_drive() -> dict | None:
   """
   drive = _read(DRIVE_PATH)
   return drive if drive is not None and _alive(drive.get("pid")) else None
+
+
+def cx30_drive() -> bool:
+  """Whether the drive running now is a CX-30's: Bradley's onroad overlays describe that car only."""
+  drive = running_drive()
+  return drive is not None and drive.get("car") == str(bradley.CAR.MAZDA_CX_30)
 
 
 def _long_mode(settings: dict) -> int:

@@ -126,3 +126,11 @@ def test_onroad_info_line():
   assert applied.info_line_text(dict(s, **{b.MRCC_SNG: True}), None, True, 1, False) == "Claude  |  MRCC S&G"
   # what card started with wins over a menu change that hasn't loaded yet
   assert applied.info_line_text(dict(b.DEFAULTS), {b.LATERAL_PROFILE: b.MORETORE}, True, 1, False).startswith("MoreTore")
+
+
+def test_overlays_know_a_cx30_drive_from_any_other(menu, monkeypatch):
+  monkeypatch.setattr(applied, "_alive", lambda pid: True)
+  applied.record_drive("MAZDA_CX_30")
+  assert applied.cx30_drive()
+  applied.record_drive("TOYOTA_RAV4")
+  assert not applied.cx30_drive()

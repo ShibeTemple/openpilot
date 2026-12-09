@@ -43,11 +43,12 @@ class FollowDistanceSync:
   def update(self, setting) -> int | None:
     """The personality written this frame, or None."""
     personality = bradley.personality_for_distance(setting)
+    if not self._enabled():
+      self.last_setting = None  # turning the toggle on syncs to the bars as they are, not at their next change
+      return None
     if personality is None or setting == self.last_setting:
       return None
     self.last_setting = setting
-    if not self._enabled():
-      return None
     if self.params.get("LongitudinalPersonality", return_default=True) != personality:
       self.params.put("LongitudinalPersonality", personality)
     return personality

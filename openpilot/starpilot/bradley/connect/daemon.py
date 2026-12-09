@@ -161,13 +161,14 @@ class Client:
   def _send(self, session: requests.Session, method: str, path: str, timeout, **kwargs) -> requests.Response:
     error: Exception | None = None
     fallback: requests.Response | None = None
+    caller_headers = dict(kwargs.pop("headers", None) or {})  # every route gets them, not just the first
     for proxies in list(self.routes):
       try:
         body = kwargs.get("data")
         if hasattr(body, "seek"):
           body.seek(0)
         base = self._base_for(proxies)
-        headers = dict(kwargs.pop("headers", None) or {})
+        headers = dict(caller_headers)
         if base != self.base:  # reached by address: still ask for the site by its name (virtual hosts)
           headers.setdefault("Host", urlsplit(self.base).netloc)
         with warnings.catch_warnings():

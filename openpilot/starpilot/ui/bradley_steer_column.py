@@ -33,7 +33,8 @@ def enabled() -> bool:
   now = time.monotonic()
   if now - _cache["enabled_t"] >= 1.0:  # the toggle is read live: no restart
     try:
-      _cache["enabled"] = bool(bradley.load()[bradley.STEER_COLUMN])
+      from openpilot.starpilot.bradley import applied
+      _cache["enabled"] = bool(bradley.load()[bradley.STEER_COLUMN]) and applied.cx30_drive()  # the CX-30's tune only
     except Exception:
       _cache["enabled"] = False
     _cache["enabled_t"] = now

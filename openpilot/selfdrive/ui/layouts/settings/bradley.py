@@ -767,8 +767,11 @@ def _info_text():
       _info_cache["text"] = None
     else:
       params = Params()
-      status = applied._read(applied.DRIVE_PATH)
-      used = {k: v for k, v in (status or {}).items() if k in settings} if status and applied._alive(status.get("pid")) else None
+      status = applied.running_drive()
+      if status is None or status.get("car") != str(bradley.CAR.MAZDA_CX_30):
+        _info_cache["text"] = None  # no drive, or not a CX-30: nothing to describe
+        return None
+      used = {k: v for k, v in status.items() if k in settings}
       _info_cache["text"] = applied.info_line_text(settings, used, params.get_bool("BlendedACC"),
                                            params.get("LongitudinalPersonality", return_default=True),
                                            bradley.stock_cruise_shown())

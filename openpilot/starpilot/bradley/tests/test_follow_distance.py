@@ -53,6 +53,7 @@ def test_mrcc_off_and_the_toggle_off_change_nothing(enabled):
   sync.update(0)
   assert params.writes == 0
   enabled[bradley.FOLLOW_FROM_CAR] = False
+  sync.settings_t = -10.0  # past the once-a-second re-read
   sync.update(4)
   assert params.values["LongitudinalPersonality"] == 1 and params.writes == 0
 
@@ -85,3 +86,14 @@ def test_bars_publish_in_every_long_mode(enabled, monkeypatch, tmp_path):
   cp = SimpleNamespace(carFingerprint=bradley.CAR.MAZDA_CX_30, openpilotLongitudinalControl=False)  # MRCC mode
   follow_distance.sync(owner, cp, SimpleNamespace(distance_setting=2))
   assert follow_distance.read_bars() == 3 and owner.params.writes == 0
+
+
+def test_turning_the_toggle_on_syncs_to_the_bars_as_they_are(enabled):
+  params = FakeParams(personality=1)
+  sync = follow_distance.FollowDistanceSync(params)
+  enabled[bradley.FOLLOW_FROM_CAR] = False
+  sync.update(4)
+  enabled[bradley.FOLLOW_FROM_CAR] = True
+  sync.settings_t = -10.0  # past the once-a-second re-read
+  sync.update(4)
+  assert params.values["LongitudinalPersonality"] == 0

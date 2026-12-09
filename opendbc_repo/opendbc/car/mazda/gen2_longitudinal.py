@@ -107,7 +107,10 @@ class Gen2LongitudinalPolicy:
     else:
       self.error_delta = float(self.error_filter.update(float(error))) - float(error)
     if mrcc_shares_pedals(sent_accel, last_output):
-      pid.i *= 1.0 - DT_CTRL / MRCC_BLEED_TAU
+      # Bradley's menu: only Blended has an MRCC share to bleed. In openpilot-only mode the difference is the comma's
+      # own shaping (accel smoother, launch floor), so the integrator just pauses rather than losing a grade correction.
+      if getattr(self, "bleeds_for_mrcc", True):
+        pid.i *= 1.0 - DT_CTRL / MRCC_BLEED_TAU
       return True
     return False
 

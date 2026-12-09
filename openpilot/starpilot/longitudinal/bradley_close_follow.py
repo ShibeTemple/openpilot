@@ -1,4 +1,4 @@
-"""Bradley's menu, Low-Speed Close Follow (default on): a car-length gap in slow traffic, and stops that land on target.
+"""Bradley's menu, Low-Speed Close Follow (default off): a car-length gap in slow traffic, and stops that land on target.
 
 Stock openpilot aims for STOP_DISTANCE (6 m) + follow time x speed behind a car it is matching speed with. At 8 mph with
 standard's 1.45 s that is ~11 m, two-plus car lengths, where a driver creeping in traffic keeps about one. (dRel is
@@ -78,7 +78,7 @@ def holds_gap_open(lead, v_ego: float, t_follow: float, model_accel: float, mode
   v_lead = float(lead.vLead)
   desired = stop_distance + t_follow * v_ego
   return (v_ego < CLOSE_FOLLOW_MAX_SPEED and v_lead > 1.0 and float(lead.aLeadK) > -0.5 and
-          float(lead.dRel) > desired + 1.5 and model_accel > -0.3 and mpc_accel > model_accel)
+          float(lead.dRel) > desired + 1.5 and model_accel >= 0.0 and mpc_accel > model_accel)
 
 
 def close_follow_for(CP, dt: float = DT_MDL) -> CloseFollow | None:

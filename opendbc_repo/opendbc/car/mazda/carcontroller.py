@@ -230,6 +230,7 @@ class CarController(CarControllerBase):
 
       if not CC.longActive:
         self.accel_smoother.reset()
+        self.launch_frames = self.rolling_frames = 0  # a launch never carries across a disengage
       if self.CP.openpilotLongitudinalControl and CC.longActive:
         stock_acc = CS.acc["ACCEL_CMD"]
         op_accel = self.accel_smoother.update(float(CC.actuators.accel), CC.actuators.longControlState, CS.out.vEgo)
@@ -259,6 +260,8 @@ class CarController(CarControllerBase):
         # once it has gone out (the hold/resume block below), so the car never sees a press without a real request.
         openpilot_owns = not blended_acc or self.blend_coeff > 0
         going = CC.actuators.longControlState in (LongCtrlState.pid, LongCtrlState.starting)
+        if CS.out.standstill and self.rolling_frames > 0:
+          self.launch_frames = self.rolling_frames = 0  # stopped again after rolling: the next go is a new launch
         launching = (openpilot_owns and going and CS.out.vEgo < LAUNCH_END_SPEED and
                      (CS.out.standstill or self.launch_frames > 0))
         self.openpilot_launch = launching
@@ -270,8 +273,10 @@ class CarController(CarControllerBase):
           if CS.acc["ACC_ENABLED"]:
             floor = max(floor, min(stock_acc, 2000 + LAUNCH_MAX_ACCEL * ACCEL_CMD_SCALE))
           CS.acc["ACCEL_CMD"] = max(CS.acc["ACCEL_CMD"], floor)
-          if self.frogpilot_stop and CS.acc["ACC_ENABLED"] and stock_acc > 2000:  # Bradley's menu
-            CS.acc["ACCEL_CMD"] = stock_acc  # MRCC wants to go: its own pull-away, as mazda-frogpilot sends it
+          if self.frogpilot_stop and CS.acc["ACC_ENABLED"]:  # Bradley's menu
+            # MRCC's own pull-away whenever it asks for more than the floor or openpilot (uncapped, as mazda-frogpilot
+            # sends it); never less, so a creep-level MRCC request can't undo the floor
+            CS.acc["ACCEL_CMD"] = max(CS.acc["ACCEL_CMD"], stock_acc)
         elif not launching:
           self.launch_frames = self.rolling_frames = 0
         if (self.frogpilot_stop and not launching and CS.out.standstill and CS.acc["ACC_ENABLED"] and  # Bradley's menu

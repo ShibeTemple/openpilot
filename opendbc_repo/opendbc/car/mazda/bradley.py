@@ -239,7 +239,10 @@ def uses_frogpilot_pipeline(profile: str) -> bool:
   return profile in FROGPILOT_PIPELINE
 
 
+@cache
 def _frogpilot_pipeline_selected() -> bool:
+  # read once per process, like the torque controller and modeld choose theirs: controlsd asks every frame (100 Hz),
+  # and a mid-drive change must not run a mixed pipeline before the restart lands
   return uses_frogpilot_pipeline(load()[LATERAL_PROFILE])
 
 
@@ -272,7 +275,18 @@ def gen2_long_policy_for(cp):
   """Drop-in for gen2_longitudinal.policy_for. None falls back to the stock LongControl PI (MoreTore's gains)."""
   if cp.carFingerprint == CAR.MAZDA_CX_30 and not load()[GEN2_LONG_TUNE]:
     return None
-  return _jwong_gen2_policy_for(cp)
+  policy = _jwong_gen2_policy_for(cp)
+  if policy is not None and cp.carFingerprint == CAR.MAZDA_CX_30:
+    policy.bleeds_for_mrcc = _blended_acc()  # openpilot-only mode has no MRCC share to bleed out
+  return policy
+
+
+def _blended_acc() -> bool:
+  try:
+    from openpilot.common.params import Params
+    return Params().get_bool("BlendedACC")
+  except Exception:
+    return True  # 27jwong's behaviour
 
 
 # ---- pedal owner, for the onroad bar -----------------------------------------------------------------------------

@@ -10,4 +10,4 @@ def drive_start(params, fingerprint) -> None:
   from openpilot.starpilot.bradley import applied
   from openpilot.starpilot.lateral import bradley_learned
   bradley_learned.sync(params, fingerprint)
-  applied.record_drive()
+  applied.record_drive(fingerprint)

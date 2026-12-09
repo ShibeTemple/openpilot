@@ -88,6 +88,7 @@ def test_experimental_model_holding_a_gap_open_behind_a_moving_car():
 @pytest.mark.parametrize("kw", [
   dict(model_stop=True),  # a stop it wants: the model keeps it
   dict(model_accel=-0.5),  # real braking it asks for
+  dict(model_accel=-0.2),  # an early, gentle slowdown (a light past the lead): the model keeps it
   dict(lead=lead(v=0.5, d=14.0)),  # the car ahead is stopped
   dict(lead=lead(v=3.6, a=-1.0, d=14.0)),  # the car ahead is braking
   dict(lead=lead(v=3.6, d=8.5)),  # already at the planner's gap
@@ -99,11 +100,11 @@ def test_experimental_model_keeps_control_otherwise(kw):
   assert not gap_open(**kw)
 
 
-def test_setting_defaults_on_and_only_on_the_cx30(tmp_path, monkeypatch):
+def test_setting_defaults_off_and_works_only_on_the_cx30(tmp_path, monkeypatch):
   from opendbc.car.mazda import bradley
   monkeypatch.setenv("PARAMS_ROOT", str(tmp_path / "params"))
-  assert bradley.load()[bradley.CLOSE_FOLLOW] is True
+  assert bradley.load()[bradley.CLOSE_FOLLOW] is False
+  assert cf.close_follow_for(SimpleNamespace(carFingerprint=bradley.CAR.MAZDA_CX_30)) is None
+  bradley.save(bradley.CLOSE_FOLLOW, True)
   assert isinstance(cf.close_follow_for(SimpleNamespace(carFingerprint=bradley.CAR.MAZDA_CX_30)), cf.CloseFollow)
   assert cf.close_follow_for(SimpleNamespace(carFingerprint="TOYOTA_RAV4")) is None
-  bradley.save(bradley.CLOSE_FOLLOW, False)
-  assert cf.close_follow_for(SimpleNamespace(carFingerprint=bradley.CAR.MAZDA_CX_30)) is None

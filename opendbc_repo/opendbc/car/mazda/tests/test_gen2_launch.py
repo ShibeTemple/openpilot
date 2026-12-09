@@ -232,3 +232,36 @@ def test_frogpilot_go_without_mrcc_wanting_to_go_keeps_the_launch_floor(sent_bit
   for _ in range(int(2. / DT_CTRL)):
     d.step(0., LongCtrlState.pid, 0.1, stock=STOCK_HOLD)
   assert min(accel(c) for _, _, c in sent_bits[3:]) >= LAUNCH_MIN_ACCEL - 1e-6
+
+
+def test_frogpilot_go_never_sends_less_than_the_floor_for_a_creep_level_mrcc(sent_bits):
+  d = frogpilot_held(20., STOCK_HOLD)
+  sent_bits.clear()
+  for _ in range(int(2. / DT_CTRL)):
+    d.step(0., LongCtrlState.pid, 0.1, stock=op(0.05))
+  assert min(accel(c) for _, _, c in sent_bits[3:]) >= LAUNCH_MIN_ACCEL - 1e-6
+
+
+def test_a_crawl_that_stops_again_gets_a_fresh_launch(sent_bits):
+  from opendbc.car.mazda.carcontroller import LAUNCH_MAX_S
+  d = stopped(False)
+  for _ in range(int((LAUNCH_MAX_S + 1) / DT_CTRL)):  # creeping below LAUNCH_END_SPEED past the rolling cap
+    d.step(0.5, LongCtrlState.pid, 0.1)
+  sent_bits.clear()
+  for _ in range(20):  # stopped again, still in pid, then asked to go
+    d.step(0., LongCtrlState.pid, 0.1)
+  assert min(accel(c) for _, _, c in sent_bits[3:]) >= LAUNCH_MIN_ACCEL - 1e-6
+
+
+def test_a_launch_never_carries_across_a_disengage():
+  d = stopped(False)
+  for _ in range(20):
+    d.step(0., LongCtrlState.pid, 0.1)
+  assert d.cc.launch_frames > 0
+  from types import SimpleNamespace
+  CC = structs.CarControl(longActive=False)
+  CS = SimpleNamespace(out=SimpleNamespace(vEgo=0.5, standstill=False, steeringTorque=0., gasPressed=False),
+                       acc={"ACCEL_CMD": 2000, "ACC_ENABLED": 1, "RESUME": 0, "HOLD": 0}, op_crawl=True,
+                       distance_setting=3, cam_lkas=0, openpilot_lead_status=False, openpilot_experimental_mode=False)
+  d.cc.update(CC.as_reader(), CS, 0)
+  assert d.cc.launch_frames == 0 and d.cc.rolling_frames == 0

@@ -135,9 +135,17 @@ class SoftwareLayout(Widget):
     self._manual_onroad.tick()
     self._direct_update.refresh()
     onroad_manual = ui_state.is_onroad() and self._manual_onroad.pending is None
+    known = getattr(self, "_offroad_available", {})
     for action, button in (("fast", self._fast_btn), ("rollback", self._rollback_btn)):
       button.set_visible(True)
-      button.action_item.set_enabled(onroad_manual or self._direct_update.available(action))
+      if ui_state.is_offroad():
+        known[action] = self._direct_update.available(action)
+        button.action_item.set_enabled(known[action])
+      else:
+        # Onroad the availability can't be checked, so only what the last Offroad check offered: never switch the
+        # comma Offroad (openpilot off while driving) for an action that then turns out not to exist
+        button.action_item.set_enabled(onroad_manual and known.get(action, False))
+    self._offroad_available = known
     detail = self._direct_update.detail()
     self._fast_btn.set_description(detail)
     self._fast_btn.action_item.set_value(tr("Use Download for full update") if "use a full validated update" in detail else detail)

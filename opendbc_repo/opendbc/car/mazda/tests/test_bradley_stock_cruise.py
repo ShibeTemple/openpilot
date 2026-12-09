@@ -158,3 +158,16 @@ def test_four_bars_is_just_the_farthest_gap_with_the_toggle_off(monkeypatch):
 def test_new_defaults():
   assert bradley.DEFAULTS[bradley.CLOSE_FOLLOW] is False
   assert bradley.DEFAULTS[bradley.STALK_EXPERIMENTAL] is False
+
+
+@pytest.mark.parametrize("blended, bleeds", [(True, True), (False, False)])
+def test_the_integrator_bleeds_only_where_mrcc_can_share_the_pedals(monkeypatch, blended, bleeds):
+  from opendbc.car.mazda.tests.test_gen2_longitudinal import make_cp
+  monkeypatch.setattr(bradley, "_blended_acc", lambda: blended)
+  monkeypatch.setattr(bradley, "load", lambda: dict(bradley.DEFAULTS))
+  cp = make_cp()
+  cp.carFingerprint = bradley.CAR.MAZDA_CX_30
+  policy = bradley.gen2_long_policy_for(cp)
+  pid = SimpleNamespace(i=0.2)
+  frozen = policy.prepare_pid(pid, 0.2, 0.0, 10.0, 0.2, (-3.5, 2.0), sent_accel=0.5)  # the launch floor, not MRCC
+  assert frozen and (pid.i < 0.2) is bleeds
