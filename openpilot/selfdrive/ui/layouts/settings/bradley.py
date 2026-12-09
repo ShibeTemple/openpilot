@@ -199,9 +199,7 @@ REBOOT_CAR_ON = ("Turn the car off before rebooting.\n\nWhile the car runs, the 
 
 def _confirm_reboot() -> None:
   from openpilot.selfdrive.ui.ui_state import ui_state
-  # car on, including forced Offroad (openpilot stopped, ignition still on): never reboot from here.
-  # 2026-12-09: forced Offroad for an update, then REBOOT with the car running: stuck on the logo, every dashboard light.
-  if ui_state.started or ui_state.ignition:
+  if ui_state.started:  # car on: never reboot from here (2026-12-09: every dashboard light, stuck on the logo)
     from openpilot.system.ui.widgets.confirm_dialog import alert_dialog
     gui_app.push_widget(alert_dialog(tr(REBOOT_CAR_ON)))
     return
