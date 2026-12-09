@@ -317,12 +317,15 @@ class CarController(CarControllerBase):
         elif self.lead_hold_frames > 0:
           self.lead_hold_frames -= 1
         lead_held = self.lead_hold_frames > 0
-        blend_to_op = crawl_to_op or manual_to_op or cem_to_op or ttc_to_op or headway_to_op or lead_held
+        # The driver hasn't answered a red attention alert: openpilot is bringing the car to a stop in its lane (and
+        # keeps steering), which only reaches the car if openpilot has the pedals. MRCC would hold the set speed.
+        dm_to_op = bool(CC.driverMonitoringEscalation)
+        blend_to_op = crawl_to_op or manual_to_op or cem_to_op or ttc_to_op or headway_to_op or lead_held or dm_to_op
 
         # A closing lead shortens the crossfade whatever else is asking; a close one only
         # lengthens it when it is the sole reason, so it never slows a crawl, manual or CEM handover.
         transition_time = self.transition_time
-        if ttc_to_op:
+        if ttc_to_op or dm_to_op:
           transition_time *= LEAD_TTC_TRANSITION_SCALE
         elif headway_to_op and not (crawl_to_op or manual_to_op or cem_to_op):
           transition_time *= LEAD_HEADWAY_TRANSITION_SCALE
@@ -330,7 +333,7 @@ class CarController(CarControllerBase):
         # transition_time sets the fastest crossfade; the jerk cap slows it when the two
         # commands are far apart. A closing lead is urgent and keeps the full rate.
         blend_step = DT_CTRL / transition_time
-        if acc_gap and not ttc_to_op:
+        if acc_gap and not (ttc_to_op or dm_to_op):
           blend_step = min(blend_step, BLEND_JERK_MAX * DT_CTRL / acc_gap)
 
         # blend in openpilot long
@@ -350,7 +353,8 @@ class CarController(CarControllerBase):
                                    TRANSITION_TIME_MIN)
 
       from opendbc.car.mazda.bradley import mrcc_accel_command  # Bradley's menu
-      sent_accel = mrcc_accel_command(self.CP, CS, sent_accel)  # Bradley's menu: MRCC + comma stop-and-go
+      sent_accel = mrcc_accel_command(self.CP, CS, sent_accel,  # Bradley's menu: MRCC + comma stop-and-go
+                                      escalation=bool(CC.driverMonitoringEscalation and CC.longActive))
       from opendbc.car.mazda.bradley import report_long_owner  # Bradley's menu
       report_long_owner(self.CP, CS, CC, self.blend_coeff, blended_acc)  # Bradley's menu: pedal owner for the onroad bar
       resume = False

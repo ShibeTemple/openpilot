@@ -198,7 +198,9 @@ DM_DESCRIPTION = (
   "wheel), no alerts while stopped. Three red alerts or 30 s of red lock you out until the car is turned off; " +
   "nothing carries over.</li>" +
   "<li><b>Relaxed:</b> alerts after 8, 13 and 20 s looking away (30, 45 and 60 s on the wheel); lockout as FrogPilot.</li></ul>" +
-  "All three keep the camera, the red \"disengage\" alert, and the slowdown when a red alert goes unanswered.")
+  "All three keep the camera and the red alert. If a red alert goes unanswered for 5 s, openpilot keeps steering and " +
+  "slows the car to a stop in its lane, taking the pedals from MRCC in Blended and MRCC S&G. In MRCC mode openpilot " +
+  "has no gas or brake, so the car keeps MRCC's set speed while openpilot steers.")
 
 
 def _dm_callback(item, index: int) -> None:

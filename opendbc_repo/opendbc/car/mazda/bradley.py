@@ -283,9 +283,14 @@ def holds_whole_stop(cp) -> bool:
   return cp.carFingerprint == CAR.MAZDA_CX_30 and cp.openpilotLongitudinalControl and not _mrcc_sng_enabled()
 
 
-def mrcc_accel_command(cp, cs, sent_accel):
-  """MRCC + stop-and-go: put the stock ACCEL_CMD back over whatever openpilot/blend wrote, and report it."""
+def mrcc_accel_command(cp, cs, sent_accel, escalation: bool = False):
+  """MRCC + stop-and-go: put the stock ACCEL_CMD back over whatever openpilot/blend wrote, and report it.
+
+  Not while the driver isn't answering a red attention alert (escalation): then openpilot's command stays, which is
+  the slowdown to a stop in the lane. MRCC would hold the set speed with nobody driving."""
   if cp.carFingerprint != CAR.MAZDA_CX_30 or not cp.openpilotLongitudinalControl or not _mrcc_sng_enabled():
+    return sent_accel
+  if escalation:
     return sent_accel
   cs.acc["ACCEL_CMD"] = cs.cp.vl["ACC"]["ACCEL_CMD"]
   return (cs.acc["ACCEL_CMD"] - 2000) / 200 if cs.acc["ACC_ENABLED"] else None
