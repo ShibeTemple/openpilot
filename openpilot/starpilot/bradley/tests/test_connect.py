@@ -315,3 +315,18 @@ def test_pairing_says_when_no_resolver_knows_the_name(store, monkeypatch):
   monkeypatch.setattr(daemon.Client, "json", gone)
   with pytest.raises(RuntimeError, match="Neither this Wi-Fi's DNS nor Tailscale's knows comma.internal.*100.109.45.11:8444"):
     daemon.pair("comma.internal", "ABCD1234")
+
+
+@pytest.mark.parametrize("ip, says", [("10.10.1.160", "another network.*subnet router"), ("100.109.45.11", "100.109.45.11, which didn't answer")])
+def test_pairing_reports_what_tailscales_dns_answered(store, monkeypatch, ip, says):
+  import requests
+  from openpilot.starpilot.bradley.connect import tailscale
+  config.save(tailscale=True)
+  monkeypatch.setattr(daemon, "_system_resolves", lambda host: False)
+  monkeypatch.setattr(tailscale, "resolve", lambda host: ip)
+
+  def gone(self, *a, **k):
+    raise requests.ConnectionError("refused")
+  monkeypatch.setattr(daemon.Client, "json", gone)
+  with pytest.raises(RuntimeError, match=says):
+    daemon.pair("comma.internal", "ABCD1234")

@@ -296,9 +296,15 @@ def pair(server: str, code: str) -> dict:
   host = urlsplit(candidates[0]).hostname or ""
   if tailscale and "." in host and not _is_ip(host) and not host.endswith(".ts.net") and not _system_resolves(host):
     from openpilot.starpilot.bradley.connect import tailscale as ts
-    if ts.resolve(host) is None:
+    ip = ts.resolve(host)
+    if ip is None:
       hint += (f" Neither this Wi-Fi's DNS nor Tailscale's knows {host}: use the server's Tailscale address instead "
                f"(e.g. {config.SUGGESTED_SERVER}), or have the tailnet's DNS answer for it.")
+    elif ipaddress.ip_address(ip) not in ipaddress.ip_network("100.64.0.0/10"):
+      hint += (f" Tailscale's DNS gives {host} = {ip}, an address on another network: the comma reaches it over "
+               f"Tailscale only through a subnet router. Use the server's Tailscale address (e.g. {config.SUGGESTED_SERVER}).")
+    else:
+      hint += f" Tailscale's DNS gives {host} = {ip}, which didn't answer on that port."
   if unreachable:
     hint += " (" + "; ".join(unreachable) + ".) If the server is published on its own port, add it, e.g. comma.internal:8444."
   raise RuntimeError("Can't reach the server at " + " or ".join(candidates) + "." + hint)
