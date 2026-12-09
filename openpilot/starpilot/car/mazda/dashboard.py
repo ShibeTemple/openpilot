@@ -9,7 +9,7 @@ from openpilot.starpilot.conditional_mode.preferences import manual_for_drive
 
 MAX_AGE_NS = 150_000_000
 DASHBOARD_CARS = frozenset(CAR)
-STALK_EXPERIMENTAL_SETTING = 1  # CRUZE_STATE DISTANCE_SETTING: 1 closest .. 4 farthest, 0 with main off
+STALK_EXPERIMENTAL_SETTING = 1  # CRUZE_STATE DISTANCE_SETTING: 4 = 1 bar (closest) .. 1 = 4 bars (farthest), 0 with main off
 
 
 def capable(cp):
@@ -39,7 +39,7 @@ def _companion(state, message, car_state_stamp):
 
 def write_stalk_experimental(parsed, state, message, *, car_state_stamp):
   """GEN2 has no distance button on the bus, only the setting it cycles. Parking the stalk on
-  the closest setting demands experimental mode for as long as it stays there."""
+  the farthest setting (4 bars) demands experimental mode for as long as it stays there."""
   message = _companion(state, message, car_state_stamp)
   message.starpilotCarState.forceExperimental = bool(
     state.canValid and not state.canTimeout and state.cruiseState.available and

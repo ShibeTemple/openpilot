@@ -58,6 +58,7 @@ class CarState(CarStateBase):
 
     self.distance_button = 0
     self.distance_setting = 0
+    self.stock_cruise = False  # Bradley's menu: MRCC button, then Cancel twice
     self.op_crawl = False
     self.accel_button = 0
     self.decel_button = 0
@@ -282,6 +283,10 @@ class CarState(CarStateBase):
     self.cp = cp
     self.cp_cam = cp_cam
     self.acc = copy.copy(cp.vl["ACC"])
+    if self.CP.flags & MazdaSafetyFlags.GEN2:
+      from opendbc.car.mazda.bradley import stock_cruise_update  # Bradley's menu
+      self.stock_cruise = stock_cruise_update(self.CP, self, ret, cp.vl["CRZ_BTNS"]["CAN"],
+                                             all(p.can_valid for p in can_parsers.values()))  # Bradley's menu: stock MRCC
 
     return ret
 

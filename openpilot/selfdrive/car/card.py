@@ -1198,6 +1198,8 @@ class Car:
     if self.CP.brand == 'mazda':
       from openpilot.starpilot.car.mazda.dashboard import compose
       companion = compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))
+      from openpilot.starpilot.bradley.follow_distance import sync as bradley_follow_sync  # Bradley's menu
+      bradley_follow_sync(self, self.CP, self.CI.CS)  # Bradley's menu: personality follows the car's distance bars
     elif self.CP.brand == 'hyundai':
       from openpilot.starpilot.car.hyundai.dashboard import compose as hyundai_compose
       companion = hyundai_compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))

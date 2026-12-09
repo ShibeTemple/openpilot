@@ -1,0 +1,142 @@
+"""Bradley's menu: stock MRCC by gesture (MRCC button, then Cancel twice) and the car's distance bars."""
+from types import SimpleNamespace
+
+import pytest
+
+from opendbc.car import structs
+from opendbc.car.mazda import bradley
+from opendbc.car.mazda.bradley import STOCK_GESTURE_WINDOW_S, StockCruiseGesture, personality_for_distance
+from opendbc.car.mazda.tests.test_gen2_crawl_zone import Drive, op
+
+LongCtrlState = structs.CarControl.Actuators.LongControlState
+FRAMES_PER_S = 100
+
+
+def run(g, frames, available=True, enabled=False, cancel=False, healthy=True):
+  for _ in range(frames):
+    active = g.update(available, enabled, cancel, healthy)
+  return active
+
+
+def tap(g):
+  run(g, 10, cancel=True)
+  return run(g, 10)
+
+
+def mrcc_on(g):
+  run(g, 5, available=False)
+  return run(g, 1)
+
+
+def test_mrcc_then_cancel_twice_turns_stock_on_until_mrcc_goes_off():
+  g = StockCruiseGesture()
+  mrcc_on(g)
+  assert not tap(g)
+  assert tap(g)
+  assert run(g, 3000, enabled=True)  # set a speed and drive: still stock
+  assert not run(g, 1, available=False)  # MRCC button: off
+  mrcc_on(g)
+  assert not run(g, 1000, enabled=True)  # the next time is openpilot's
+
+
+def test_taps_too_late_or_after_setting_a_speed_do_nothing():
+  g = StockCruiseGesture()
+  mrcc_on(g)
+  run(g, round(STOCK_GESTURE_WINDOW_S * FRAMES_PER_S))
+  tap(g)
+  assert not tap(g)
+  g = StockCruiseGesture()
+  mrcc_on(g)
+  run(g, 5, enabled=True)
+  tap(g)
+  assert not tap(g)
+
+
+def test_cancel_taps_mid_drive_never_start_it():
+  g = StockCruiseGesture()
+  run(g, 10)  # cruise was already on when the comma started: no MRCC press seen
+  for _ in range(5):
+    assert not tap(g)
+
+
+def test_a_can_glitch_neither_ends_nor_starts_it():
+  g = StockCruiseGesture()
+  mrcc_on(g)
+  tap(g)
+  tap(g)
+  assert run(g, 20, available=False, healthy=False)
+  assert run(g, 10)
+
+
+def test_held_cancel_counts_once():
+  g = StockCruiseGesture()
+  mrcc_on(g)
+  assert not run(g, 150, cancel=True)
+  assert not run(g, 5)
+
+
+@pytest.mark.parametrize("setting, personality", [(4, 0), (3, 1), (2, 2), (1, 2), (0, None), (7, None), (None, None)])
+def test_distance_bars_map_to_personalities(setting, personality):
+  assert personality_for_distance(setting) == personality
+
+
+def _cs(stock_cruise, accel_cmd, hold=1, resume=0, standstill=False):
+  return SimpleNamespace(
+    out=SimpleNamespace(vEgo=0. if standstill else 10., standstill=standstill, steeringTorque=0., gasPressed=False),
+    acc={"ACCEL_CMD": accel_cmd, "ACC_ENABLED": 1, "RESUME": resume, "HOLD": hold},
+    op_crawl=standstill, distance_setting=3, cam_lkas=0, stock_cruise=stock_cruise,
+    openpilot_lead_status=True, openpilot_lead_d_rel=5., openpilot_lead_v_rel=-3., openpilot_experimental_mode=False)
+
+
+@pytest.fixture
+def sent(monkeypatch):
+  from opendbc.car.mazda import mazdacan
+  msgs = []
+  real = mazdacan.create_acc_cmd
+
+  def record(packer, values, hold, resume):
+    msgs.append((values["ACCEL_CMD"], bool(hold), bool(resume)))
+    return real(packer, values, hold, resume)
+  monkeypatch.setattr(mazdacan, "create_acc_cmd", record)
+  return msgs
+
+
+@pytest.mark.parametrize("standstill, hold, resume", [(False, 0, 0), (True, 1, 0), (True, 0, 1)])
+def test_stock_mode_sends_the_radars_message_untouched(sent, standstill, hold, resume):
+  d = Drive()
+  stock = op(0.3)
+  for _ in range(400):  # openpilot asks to brake hard for a close, closing lead; MRCC wants gentle gas
+    CC = structs.CarControl(longActive=True)
+    CC.actuators.accel = -2.0
+    CC.actuators.longControlState = LongCtrlState.stopping if standstill else LongCtrlState.pid
+    actuators, _ = d.cc.update(CC.as_reader(), _cs(True, stock, hold, resume, standstill), 0)
+  assert sent and all(m == (stock, bool(hold), bool(resume)) for m in sent)
+  assert actuators.accel == pytest.approx(0.3, abs=1e-3)
+  assert d.cc.blend_coeff == 0.
+
+
+def test_without_the_gesture_openpilot_still_brakes(sent):
+  d = Drive()
+  for _ in range(400):
+    CC = structs.CarControl(longActive=True)
+    CC.actuators.accel = -2.0
+    CC.actuators.longControlState = LongCtrlState.pid
+    d.cc.update(CC.as_reader(), _cs(False, op(0.3)), 0)
+  assert sent[-1][0] < op(-1.0)
+
+
+def test_carstate_hook_needs_the_cx30_openpilot_long_and_the_toggle(monkeypatch):
+  monkeypatch.setattr(bradley, "_stock_gesture_enabled", lambda: True)
+  monkeypatch.setattr(bradley, "_write_stock_cruise", lambda active: None)
+  cp = SimpleNamespace(carFingerprint=bradley.CAR.MAZDA_CX_30, openpilotLongitudinalControl=True)
+  cs = SimpleNamespace()
+
+  def frame(available, cancel, enabled=False):
+    out = SimpleNamespace(cruiseState=SimpleNamespace(available=available, enabled=enabled))
+    return bradley.stock_cruise_update(cp, cs, out, cancel, True)
+  frame(False, 0)
+  for cancel in (0, 1, 0, 1):
+    active = frame(True, cancel)
+  assert active
+  cp.openpilotLongitudinalControl = False
+  assert not frame(True, 0)

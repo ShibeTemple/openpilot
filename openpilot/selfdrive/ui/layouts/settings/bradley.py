@@ -57,6 +57,15 @@ TOGGLES = (
    "<li><b>Experimental mode:</b> behind a moving car under 28 mph, the model's slower pace no longer holds a big gap " +
    "open. The model still handles stops, lights and any braking it asks for.</li></ul>" +
    "Applies whenever openpilot controls speed (Blended or openpilot mode). No effect in MRCC or MRCC S&G mode."),
+  (bradley.STOCK_CRUISE_GESTURE,
+   "Stock MRCC Gesture",
+   "Plain Mazda radar cruise for one stretch of driving, with no openpilot gas or brake." +
+   "<ul><li><b>Start:</b> press the MRCC button to turn cruise on, then tap <b>Cancel twice</b> within 4 seconds, " +
+   "before setting a speed. <b>STOCK MRCC</b> shows at the bottom of the screen.</li>" +
+   "<li><b>While on:</b> the comma passes the radar's own cruise message to the car unchanged: MRCC's gas, brake, " +
+   "following distance, stops and its own 3-second auto-resume. Steering is unchanged.</li>" +
+   "<li><b>End:</b> press the MRCC button to turn cruise off. The next time cruise comes on is openpilot's again.</li>" +
+   "</ul>Only in Blended or openpilot mode (MRCC and MRCC S&G modes are stock already)."),
 )
 
 DISPLAY_TOGGLE = (
@@ -69,6 +78,13 @@ DISPLAY_TOGGLE = (
 
 # read live by the UI: no restart
 LIVE_DISPLAY_TOGGLES = (
+  (bradley.FOLLOW_FROM_CAR,
+   "Follow Distance from the Car",
+   "openpilot's driving personality follows the distance bars you set with the steering-wheel button, " +
+   "the same setting the car shows on the dash." +
+   "<ul><li><b>1 bar:</b> Aggressive</li><li><b>2 bars:</b> Standard</li><li><b>3 bars:</b> Relaxed</li>" +
+   "<li><b>4 bars:</b> Relaxed, plus experimental mode (unchanged)</li></ul>" +
+   "A personality picked in Settings holds until you next change the bars. Takes effect immediately."),
   (bradley.STEER_COLUMN,
    "Onroad Steering Column",
    "A column beside the developer sidebar, while driving:" +
@@ -679,6 +695,7 @@ def render_long_owner_bar(state, content: rl.Rectangle, frame_width: int, frame_
   from openpilot.starpilot.ui.onroad_state import AlertSize
   if state.alert.size == AlertSize.FULL or state.alert.critical:
     return
+  _render_stock_cruise_label(content)
   share = _owner_share()
   if share is None:
     return
@@ -688,3 +705,26 @@ def render_long_owner_bar(state, content: rl.Rectangle, frame_width: int, frame_
     rl.draw_rectangle_rounded_lines_ex(content, 0.12, 10, 30, owner_color(share))
   finally:
     clip.end_scissor_mode()
+
+
+# ---- STOCK MRCC label: the gesture took (MRCC button, then Cancel twice) -------------------------------------------
+# Shown whatever Bradley's Display is set to: it tells the driver the comma won't brake for anything itself.
+_stock_cache = {"t": -1.0, "on": False}
+
+
+def _render_stock_cruise_label(content: rl.Rectangle) -> None:
+  try:
+    now = time.monotonic()
+    if now - _stock_cache["t"] >= 0.1:
+      _stock_cache["on"], _stock_cache["t"] = bradley.stock_cruise_shown(), now
+    if not _stock_cache["on"]:
+      return
+    font = gui_app.font(FontWeight.BOLD)
+    text, size = "STOCK MRCC", 44
+    w = measure_text_cached(font, text, size).x
+    x = content.x + (content.width - w) / 2
+    y = content.y + content.height - OWNER_BAR_HEIGHT - size - 34
+    rl.draw_rectangle_rounded(rl.Rectangle(x - 24, y - 10, w + 48, size + 20), 0.4, 10, rl.Color(0, 0, 0, 170))
+    rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0, OWNER_MRCC_COLOR)
+  except Exception:  # display only
+    pass

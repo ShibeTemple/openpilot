@@ -22,7 +22,8 @@ BOOT_PATH = os.path.join(ROOT, "bradley_applied_boot.json")
 DRIVE_PATH = os.path.join(ROOT, "bradley_applied_drive.json")
 BOOT_KEYS = (bradley.GHOST_MODE,)
 DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY, bradley.MRCC_SNG,
-              bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW)
+              bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
+              bradley.STOCK_CRUISE_GESTURE)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
 CURRENT, NEXT_DRIVE, RESTART, REBOOT = "current", "next_drive", "restart", "reboot"
@@ -36,6 +37,7 @@ NAMES = {
   bradley.TIRE_CORRECTION: "Tire Speed Correction",
   bradley.BRADLEY_DISPLAY: "Bradley's Display",
   bradley.CLOSE_FOLLOW: "Low-Speed Close Follow",
+  bradley.STOCK_CRUISE_GESTURE: "Stock MRCC Gesture",
   "long_mode": "Longitudinal Control",
 }
 
@@ -107,7 +109,7 @@ def _describe(key: str, old, new) -> str:
 def drive_changes(current: dict, used: dict) -> list[str]:
   changes = []
   for key in (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY,
-              bradley.CLOSE_FOLLOW):
+              bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE):
     if key in used and used[key] != current[key]:
       changes.append(_describe(key, used[key], current[key]))
   if bradley.MRCC_ONLY in used and _long_mode(used) != _long_mode(current):

@@ -24,6 +24,12 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   Ghost Mode, the status row, the onroad steering column and lookahead bar: hook lists in starpilot/bradley/*.py
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
+  Follow distance from the car's bars (FOLLOW_FROM_CAR), openpilot/starpilot/bradley/follow_distance.py:
+  - selfdrive/car/card.py, after the Mazda companion is composed
+  Stock MRCC by gesture (STOCK_CRUISE_GESTURE, StockCruiseGesture below):
+  - opendbc/car/mazda/carstate.py, end of update_gen2: the gesture
+  - opendbc/car/mazda/carcontroller.py, ahead of the GEN2 block: the radar's ACC message sent on untouched
+  - starpilot/ui/onroad.py, beside the pedal-owner bar: the STOCK MRCC label
   Low-Speed Close Follow (CLOSE_FOLLOW), openpilot/starpilot/longitudinal/bradley_close_follow.py:
   - selfdrive/controls/lib/longitudinal_planner.py, __init__, the mpc.update call and the experimental candidate
   - selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py, update: the follow time and the lead obstacle
@@ -64,6 +70,11 @@ MRCC_SNG = "MrccStopAndGo"
 # planner: a car-length gap in slow traffic, stops that land on target, and experimental mode not holding a gap open
 # behind a moving car (openpilot/starpilot/longitudinal/bradley_close_follow.py). Read when the planner starts.
 CLOSE_FOLLOW = "BradleyCloseFollow"
+# openpilot's driving personality follows the car's distance bars (openpilot/starpilot/bradley/follow_distance.py).
+# Read live by card.
+FOLLOW_FROM_CAR = "BradleyFollowFromCar"
+# MRCC button, then Cancel twice: stock radar cruise until MRCC is turned off (StockCruiseGesture below). Read live.
+STOCK_CRUISE_GESTURE = "BradleyStockCruiseGesture"
 # onroad display additions (the pedal-owner bar); OFF draws exactly what StarPilot draws
 BRADLEY_DISPLAY = "BradleyDisplay"
 # Network > Advanced: the device contacts no comma.ai server (starpilot/bradley/ghost.py). Read at boot.
@@ -80,6 +91,8 @@ DEFAULTS = {
   MRCC_ONLY: False,
   MRCC_SNG: False,
   CLOSE_FOLLOW: True,
+  FOLLOW_FROM_CAR: True,
+  STOCK_CRUISE_GESTURE: True,
   BRADLEY_DISPLAY: False,
   GHOST_MODE: True,
   STEER_COLUMN: True,
@@ -259,7 +272,7 @@ _owner_last = {"value": "", "t": 0.0}
 
 def openpilot_long_share(cp, cs, cc, blend_coeff: float, blended: bool):
   """openpilot's share of the gas/brake command: 0 = MRCC, 1 = openpilot, None = nobody (cruise off)."""
-  if not cc.longActive:
+  if not cc.longActive or getattr(cs, "stock_cruise", False):  # stock MRCC by gesture: the radar's message, untouched
     return 0.0 if cs.acc["ACC_ENABLED"] else None  # stock passthrough: MRCC mode, or engaged without openpilot long
   if _mrcc_sng_enabled():
     return 1.0 if cs.out.standstill else 0.0  # MRCC drives; the comma owns only the hold and release at a stop
@@ -302,3 +315,124 @@ def read_long_owner():
     return min(max(float(value), 0.0), 1.0)
   except (OSError, ValueError):
     return None
+
+
+# ---- the car's distance bars --------------------------------------------------------------------------------------
+# CRUZE_STATE DISTANCE_SETTING counts down as the gap grows (the DBC's VAL_ table and the 2017 DBC's comment):
+# 4 = 1 bar (closest) .. 1 = 4 bars (farthest), 0 with MRCC off. 4 bars is also the stalk's experimental-mode demand
+# (starpilot/car/mazda/dashboard.py) and blends straight to openpilot long (carcontroller.py), so it follows at relaxed.
+DISTANCE_PERSONALITY = {4: 0, 3: 1, 2: 2, 1: 2}  # log.LongitudinalPersonality: aggressive 0, standard 1, relaxed 2
+DISTANCE_BARS = {4: 1, 3: 2, 2: 3, 1: 4}
+
+
+def personality_for_distance(setting) -> int | None:
+  try:
+    return DISTANCE_PERSONALITY.get(int(setting))
+  except (TypeError, ValueError):
+    return None
+
+
+# ---- stock MRCC by gesture ----------------------------------------------------------------------------------------
+STOCK_GESTURE_WINDOW_S = 4.0  # from the MRCC button to the second Cancel tap
+STOCK_GESTURE_TAPS = 2
+STOCK_CRUISE_PATH = os.path.join("/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir(), "bradley_stock_cruise")
+
+
+@cache
+def _stock_gesture_enabled() -> bool:
+  try:
+    return bool(load()[STOCK_CRUISE_GESTURE])
+  except Exception:
+    return False
+
+
+class StockCruiseGesture:
+  """MRCC button (cruise on), then Cancel twice within STOCK_GESTURE_WINDOW_S and before a speed is set: the comma
+  sends the radar's own ACC message on untouched (stock gas, brake, hold and resume) until MRCC is turned off.
+
+  Cancel with no speed set does nothing to stock MRCC, and the window opens only on the MRCC button, so the taps
+  can't happen by accident mid-drive. Leaving the mode is the MRCC button again (cruise off) or the car turning off."""
+
+  def __init__(self, frame_s: float = 0.01):
+    self.frame_s = frame_s
+    self.active = False
+    self.window = 0
+    self.taps = 0
+    self.available_last = None  # unknown until the first good frame: cruise already on at start is no MRCC press
+    self.cancel_last = False
+
+  def update(self, available: bool, enabled: bool, cancel: bool, healthy: bool = True) -> bool:
+    available, enabled, cancel = bool(available), bool(enabled), bool(cancel)
+    if not healthy:
+      return self.active  # a CAN glitch changes nothing: dropping out mid-drive would hand openpilot the pedals
+    if not available:
+      self.active = False
+      self.window = self.taps = 0
+    elif self.available_last is None:
+      pass
+    elif not self.available_last:
+      self.window = round(STOCK_GESTURE_WINDOW_S / self.frame_s)  # the MRCC button just turned cruise on
+      self.taps = 0
+    elif self.window > 0:
+      self.window -= 1
+      if enabled:
+        self.window = 0  # a speed was set first: an ordinary drive
+      elif cancel and not self.cancel_last:
+        self.taps += 1
+        if self.taps >= STOCK_GESTURE_TAPS:
+          self.active = True
+          self.window = 0
+    self.available_last = available
+    self.cancel_last = cancel
+    return self.active
+
+
+def stock_cruise_update(cp, cs, out, cancel: bool, healthy: bool) -> bool:
+  """carstate, every GEN2 frame: whether the driver has asked for stock MRCC this time cruise is on."""
+  try:
+    if cp.carFingerprint != CAR.MAZDA_CX_30 or not cp.openpilotLongitudinalControl or not _stock_gesture_enabled():
+      return False
+    gesture = getattr(cs, "bradley_stock_gesture", None)
+    if gesture is None:
+      gesture = cs.bradley_stock_gesture = StockCruiseGesture()
+      _write_stock_cruise(False)  # a label left over from before an openpilot restart
+    before = gesture.active
+    active = gesture.update(out.cruiseState.available, out.cruiseState.enabled, cancel, healthy)
+    if active != before:
+      _write_stock_cruise(active)
+    return active
+  except Exception:
+    return False
+
+
+def _write_stock_cruise(active: bool) -> None:
+  try:
+    if active:
+      with open(STOCK_CRUISE_PATH, "w") as f:
+        f.write(f"{time.monotonic():.3f}")
+    elif os.path.exists(STOCK_CRUISE_PATH):
+      os.remove(STOCK_CRUISE_PATH)
+  except OSError:
+    pass
+
+
+def stock_cruise_shown() -> bool:
+  """UI: whether the STOCK MRCC label is up (the mode clears its file when MRCC is turned off)."""
+  return os.path.exists(STOCK_CRUISE_PATH)
+
+
+def stock_cruise_send(cc_self, packer, cs, send_now: bool):
+  """carcontroller, GEN2 in stock mode: the radar's ACC message as it came, HOLD and RESUME included. Returns the
+  accel the car is getting (for carOutput), or None while MRCC isn't engaged."""
+  from opendbc.car.mazda import mazdacan
+  cc_self.accel_smoother.reset()
+  cc_self.blend_coeff = 0.0  # leaving the mode starts from MRCC, not from wherever a crossfade had got to
+  cc_self.launch_frames = cc_self.rolling_frames = cc_self.go_frames = 0
+  cc_self.openpilot_launch = cc_self.driver_go = False
+  cc_self.hold_timer.reset()
+  cc_self.hold_delay.reset()
+  stock = cs.acc
+  sends = []
+  if send_now:  # 50 Hz, as the ordinary GEN2 path sends it
+    sends.append(mazdacan.create_acc_cmd(packer, stock, bool(stock["HOLD"]), bool(stock["RESUME"])))
+  return sends, ((stock["ACCEL_CMD"] - 2000) / 200 if stock["ACC_ENABLED"] else None)

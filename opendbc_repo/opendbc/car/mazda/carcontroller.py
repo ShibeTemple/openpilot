@@ -200,6 +200,12 @@ class CarController(CarControllerBase):
         if self.frame % 2 == 0:
           can_sends.extend(mazdacan.create_radar_command(self.packer, self.frame, CC.longActive, CS, hold))
 
+    elif self.CP.flags & MazdaSafetyFlags.GEN2 and getattr(CS, "stock_cruise", False):  # Bradley's menu: stock MRCC
+      from opendbc.car.mazda.bradley import stock_cruise_send, report_long_owner  # Bradley's menu
+      acc_sends, sent_accel = stock_cruise_send(self, self.packer, CS, Timer.interval(2))  # Bradley's menu
+      can_sends.extend(acc_sends)  # Bradley's menu
+      report_long_owner(self.CP, CS, CC, 0.0, self.blended_acc)  # Bradley's menu
+
     elif self.CP.flags & MazdaSafetyFlags.GEN2:
       blended_acc = self.blended_acc
 
@@ -224,7 +230,7 @@ class CarController(CarControllerBase):
             # While MRCC is braking for a lead that is closing, taking over must never brake less than MRCC
             # does: openpilot's shorter gap could read the same moment as room to spare and ease off, which
             # the driver feels as a surge toward a stopping car. Not in the crawl zone (openpilot owns the
-            # stops) and not on the closest stalk setting (the driver asking for openpilot outright).
+            # stops) and not on the 4-bar stalk setting (the driver asking for openpilot outright).
             if (CS.acc["ACC_ENABLED"] and lead_status and self.lead_velocity < -LEAD_CLOSING_MIN and
                 stock_acc < 2000 - MRCC_BRAKING_MIN * ACCEL_CMD_SCALE and not CS.op_crawl and CS.distance_setting != 1):
               CS.acc["ACCEL_CMD"] = min(CS.acc["ACCEL_CMD"], stock_acc)
@@ -268,7 +274,7 @@ class CarController(CarControllerBase):
         # The crawl zone (carstate's op_crawl, entered below 6.5 mph) is openpilot's outright: the
         # stops, the standstill and the launches. A launch therefore never changes hands, and the
         # only crawl handover is the one on the way down through the entry speed.
-        # The closest distance setting on the stalk is the driver demanding openpilot long.
+        # The farthest distance setting (4 bars, DISTANCE_SETTING 1) is the driver demanding openpilot long.
         crawl_to_op = CS.op_crawl
         manual_to_op = CS.distance_setting == 1
         cem_to_op = experimental_mode
