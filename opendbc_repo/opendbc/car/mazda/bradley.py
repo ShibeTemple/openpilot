@@ -73,6 +73,9 @@ CLOSE_FOLLOW = "BradleyCloseFollow"
 # openpilot's driving personality follows the car's distance bars (openpilot/starpilot/bradley/follow_distance.py).
 # Read live by card.
 FOLLOW_FROM_CAR = "BradleyFollowFromCar"
+# 4 bars on the distance stalk demands experimental mode and blends straight to openpilot long (27jwong's behaviour).
+# OFF: 4 bars is just the farthest gap. Read when card starts.
+STALK_EXPERIMENTAL = "BradleyStalkExperimental"
 # MRCC button, then Cancel twice: stock radar cruise until MRCC is turned off (StockCruiseGesture below). Read live.
 STOCK_CRUISE_GESTURE = "BradleyStockCruiseGesture"
 # onroad display additions (the pedal-owner bar); OFF draws exactly what StarPilot draws
@@ -81,6 +84,8 @@ BRADLEY_DISPLAY = "BradleyDisplay"
 GHOST_MODE = "GhostMode"
 # onroad: a column beside the developer sidebar with learned values and steering-correction counts. Read live.
 STEER_COLUMN = "BradleySteerColumn"
+# onroad: one small line at the top of the screen with the tune, gas/brake mode and following settings. Read live.
+INFO_LINE = "BradleyInfoLine"
 # onroad: a white bar across the path where the steering controller looks ahead to (the model's action time). Read live.
 LOOKAHEAD_BAR = "BradleyLookaheadBar"
 
@@ -90,13 +95,15 @@ DEFAULTS = {
   GEN2_LONG_TUNE: True,
   MRCC_ONLY: False,
   MRCC_SNG: False,
-  CLOSE_FOLLOW: True,
+  CLOSE_FOLLOW: False,
+  STALK_EXPERIMENTAL: False,
   FOLLOW_FROM_CAR: True,
   STOCK_CRUISE_GESTURE: True,
   BRADLEY_DISPLAY: False,
   GHOST_MODE: True,
   STEER_COLUMN: True,
   LOOKAHEAD_BAR: True,
+  INFO_LINE: True,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
@@ -320,9 +327,19 @@ def read_long_owner():
 # ---- the car's distance bars --------------------------------------------------------------------------------------
 # CRUZE_STATE DISTANCE_SETTING counts down as the gap grows (the DBC's VAL_ table and the 2017 DBC's comment):
 # 4 = 1 bar (closest) .. 1 = 4 bars (farthest), 0 with MRCC off. 4 bars is also the stalk's experimental-mode demand
-# (starpilot/car/mazda/dashboard.py) and blends straight to openpilot long (carcontroller.py), so it follows at relaxed.
+# (starpilot/car/mazda/dashboard.py) and blends straight to openpilot long (carcontroller.py) when STALK_EXPERIMENTAL
+# is on; either way it follows at relaxed.
 DISTANCE_PERSONALITY = {4: 0, 3: 1, 2: 2, 1: 2}  # log.LongitudinalPersonality: aggressive 0, standard 1, relaxed 2
 DISTANCE_BARS = {4: 1, 3: 2, 2: 3, 1: 4}
+
+
+@cache
+def stalk_experimental_enabled() -> bool:
+  """Whether 4 bars demands experimental mode / openpilot long. Read once per process (a change restarts openpilot)."""
+  try:
+    return bool(load()[STALK_EXPERIMENTAL])
+  except Exception:
+    return False
 
 
 def personality_for_distance(setting) -> int | None:

@@ -165,6 +165,10 @@ class HomeView:
                 rl.WHITE if state.vehicle_online else rl.Color(201, 34, 49, 255), 496),
                ("CONNECT", state.connection, rl.WHITE if state.connection in ("ONLINE", "GHOST") else  # GHOST: Bradley's menu
                 rl.Color(218, 202, 37, 255), 654)]
+    if state.bradley_connect is not None:  # Bradley's menu: Bradley Connect's link and sync instead of comma's servers
+      line1, line2, level = state.bradley_connect
+      metrics[-1] = (line1, line2, {"ok": rl.WHITE, "busy": rl.Color(87, 176, 229, 255),
+                                    "bad": rl.Color(201, 34, 49, 255)}.get(level, rl.Color(218, 202, 37, 255)), 654)
     for label, value, color, y in metrics:
       rect = rl.Rectangle(30, y, 240, 126)
       clip.begin_scissor_mode(34, y, 18, 126)
@@ -173,9 +177,14 @@ class HomeView:
       outside_rounded_border(rect, 0.3, 10, 2, rl.Color(255, 255, 255, 85))
       text_y = y + (63 - 2 * 35 * self.fonts.profile.font_scale)
       for text in (label, value):
-        measured = self._measure(text, FontRole.SEMI_BOLD, 35)
-        text_y += measured.height
-        self._text(text, FontRole.SEMI_BOLD, 35, 52 + (218 - measured.width) / 2, text_y)
+        size = 35
+        measured = self._measure(text, FontRole.SEMI_BOLD, size)
+        if measured.width > 206:  # Bradley's menu: longer Bradley Connect states shrink to fit the tile
+          size = max(24, int(size * 206 / measured.width))
+          measured = self._measure(text, FontRole.SEMI_BOLD, size)
+        text_y += self._measure(text, FontRole.SEMI_BOLD, 35).height
+        self._text(text, FontRole.SEMI_BOLD, size, 52 + (218 - measured.width) / 2,
+                   text_y + (self._measure(text, FontRole.SEMI_BOLD, 35).height - measured.height) / 2)
     if state.recording_audio:
       rl.draw_rectangle_rounded(rl.Rectangle(170, 245, 75, 40), 1, 10, rl.Color(201, 34, 49, 255))
       self._icon("icons/microphone.png", 30, 30, 192.5, 250)

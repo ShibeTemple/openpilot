@@ -10,6 +10,7 @@ from opendbc.car.mazda import mazdacan
 from opendbc.car.mazda.gen2_accel_smoothing import AccelSmoother
 from opendbc.car.mazda.values import CarControllerParams, Buttons, MazdaSafetyFlags
 from openpilot.common.realtime import ControlsTimer as Timer, DT_CTRL
+from opendbc.car.mazda.bradley import stalk_experimental_enabled  # Bradley's menu
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 
@@ -232,7 +233,8 @@ class CarController(CarControllerBase):
             # the driver feels as a surge toward a stopping car. Not in the crawl zone (openpilot owns the
             # stops) and not on the 4-bar stalk setting (the driver asking for openpilot outright).
             if (CS.acc["ACC_ENABLED"] and lead_status and self.lead_velocity < -LEAD_CLOSING_MIN and
-                stock_acc < 2000 - MRCC_BRAKING_MIN * ACCEL_CMD_SCALE and not CS.op_crawl and CS.distance_setting != 1):
+                stock_acc < 2000 - MRCC_BRAKING_MIN * ACCEL_CMD_SCALE and not CS.op_crawl and
+                not (CS.distance_setting == 1 and stalk_experimental_enabled())):  # Bradley's menu: STALK_EXPERIMENTAL
               CS.acc["ACCEL_CMD"] = min(CS.acc["ACCEL_CMD"], stock_acc)
 
         else:
@@ -276,7 +278,7 @@ class CarController(CarControllerBase):
         # only crawl handover is the one on the way down through the entry speed.
         # The farthest distance setting (4 bars, DISTANCE_SETTING 1) is the driver demanding openpilot long.
         crawl_to_op = CS.op_crawl
-        manual_to_op = CS.distance_setting == 1
+        manual_to_op = CS.distance_setting == 1 and stalk_experimental_enabled()  # Bradley's menu: STALK_EXPERIMENTAL
         cem_to_op = experimental_mode
         ttc_to_op = lead_ttc < LEAD_ENGAGE_TTC
         headway_to_op = lead_headway < LEAD_ENGAGE_HEADWAY

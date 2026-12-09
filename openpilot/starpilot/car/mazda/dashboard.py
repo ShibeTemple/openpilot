@@ -41,8 +41,9 @@ def write_stalk_experimental(parsed, state, message, *, car_state_stamp):
   """GEN2 has no distance button on the bus, only the setting it cycles. Parking the stalk on
   the farthest setting (4 bars) demands experimental mode for as long as it stays there."""
   message = _companion(state, message, car_state_stamp)
+  from opendbc.car.mazda.bradley import stalk_experimental_enabled  # Bradley's menu: STALK_EXPERIMENTAL
   message.starpilotCarState.forceExperimental = bool(
-    state.canValid and not state.canTimeout and state.cruiseState.available and
+    stalk_experimental_enabled() and state.canValid and not state.canTimeout and state.cruiseState.available and
     getattr(parsed, 'distance_setting', 0) == STALK_EXPERIMENTAL_SETTING)
   return message
 

@@ -140,3 +140,21 @@ def test_carstate_hook_needs_the_cx30_openpilot_long_and_the_toggle(monkeypatch)
   assert active
   cp.openpilotLongitudinalControl = False
   assert not frame(True, 0)
+
+
+def test_four_bars_is_just_the_farthest_gap_with_the_toggle_off(monkeypatch):
+  from opendbc.car.mazda import carcontroller
+  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: False)
+  d = Drive()
+  for _ in range(300):
+    d.step(20., LongCtrlState.pid, 0.2, stock=op(0.2), distance_setting=1)
+  assert d.cc.blend_coeff == 0.
+  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  for _ in range(300):
+    d.step(20., LongCtrlState.pid, 0.2, stock=op(0.2), distance_setting=1)
+  assert d.cc.blend_coeff == 1.
+
+
+def test_new_defaults():
+  assert bradley.DEFAULTS[bradley.CLOSE_FOLLOW] is False
+  assert bradley.DEFAULTS[bradley.STALK_EXPERIMENTAL] is False

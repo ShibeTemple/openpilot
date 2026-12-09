@@ -448,10 +448,21 @@ def main() -> None:
   next_try = 0.0
   backoff = IDLE_PERIOD
   prefs_set, prefs_tried = False, -1e9
+  ts_checked = -1e9
   while True:
     sm.update(2000)
     now = time.monotonic()
     cfg = config.load()
+    if now - ts_checked > 30.0:  # for the home tile: "TS DOWN" vs "NO SERVER"
+      ts_checked = now
+      if cfg["tailscale"]:
+        try:
+          from openpilot.starpilot.bradley.connect import tailscale
+          status["ts"] = tailscale.status().get("state", "")
+        except Exception:
+          status["ts"] = "error"
+      else:
+        status.pop("ts", None)
     if cfg["tailscale"] and not prefs_set and now - prefs_tried > 60.0:
       from openpilot.starpilot.bradley.connect import tailscale
       prefs_tried = now

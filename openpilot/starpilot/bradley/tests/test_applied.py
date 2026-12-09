@@ -114,3 +114,15 @@ def test_steerwatch_falls_back_at_the_end_of_a_drive(menu):
   drive = steerwatchd.Drive(params=None)
   drive.refresh_settings(final=True)
   assert drive.profile == bradley.CLAUDE and not drive.settings_confirmed
+
+
+def test_onroad_info_line():
+  from opendbc.car.mazda import bradley as b
+  s = dict(b.DEFAULTS)
+  assert applied.info_line_text(s, None, True, 2, False) == "27jwong  |  Blended · 27jwong long  |  Relaxed"
+  s.update({b.LATERAL_PROFILE: b.CLAUDE, b.CLOSE_FOLLOW: True, b.STALK_EXPERIMENTAL: True})
+  assert (applied.info_line_text(s, None, False, 0, True) ==
+          "Claude  |  openpilot · 27jwong long  |  Aggressive · close follow · 4 bars = exp  |  STOCK MRCC")
+  assert applied.info_line_text(dict(s, **{b.MRCC_SNG: True}), None, True, 1, False) == "Claude  |  MRCC S&G"
+  # what card started with wins over a menu change that hasn't loaded yet
+  assert applied.info_line_text(dict(b.DEFAULTS), {b.LATERAL_PROFILE: b.MORETORE}, True, 1, False).startswith("MoreTore")

@@ -820,6 +820,8 @@ class RuntimeSnapshotAdapter:
     ghost = bradley_ghost.active()  # Bradley's menu: Ghost Mode has no comma account to pair with or ping
     if ghost:
       connection = "GHOST"
+    from openpilot.starpilot.bradley.connect import tile as bradley_tile  # Bradley's menu
+    bradley_connect = bradley_tile.current()  # Bradley's menu: the CONNECT tile shows Bradley Connect
     try:
       value = self.bluetooth_powered() if mode == ShellMode.HOME and self.bluetooth_powered is not None else ""
       bluetooth = value if value in ("off", "on", "connected") else "on" if value is True else "off" if value is False else ""
@@ -846,7 +848,7 @@ class RuntimeSnapshotAdapter:
                      paired=ghost or bool(ui.prime_state.is_paired()), network=network, network_strength=strength,
                      temperature_c=device.maxTempC if device is not None else None, metric=bool(ui.is_metric),
                      temperature_high=device is not None and device.thermalStatus != log.DeviceState.ThermalStatus.ok,
-                     vehicle_online=panda_connected, connection=connection,
+                     vehicle_online=panda_connected, connection=connection, bradley_connect=bradley_connect,
                      recording_audio=bool(ui.recording_audio), bluetooth=bluetooth,
                      gpu_present=gpu_present, gpu_active=gpu_active, branch=_text(params, "GitBranch"),
                      gpu_state=getattr(getattr(ui, "chestnut_state", None), "value", "disconnected"),

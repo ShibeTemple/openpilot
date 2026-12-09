@@ -16,6 +16,14 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 STOCK_HOLD = 2000 - 1.0 * ACCEL_CMD_SCALE
 
 
+@pytest.fixture(autouse=True)
+def stalk_experimental_on(monkeypatch):
+  """27jwong's 4-bar demand, which these tests describe, is Bradley's STALK_EXPERIMENTAL toggle (default off)."""
+  from opendbc.car.mazda import bradley, carcontroller
+  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: True)
+
+
 class Drive:
   """The blended controller fed a CS whose crawl zone is latched the way carstate latches it."""
   def __init__(self):

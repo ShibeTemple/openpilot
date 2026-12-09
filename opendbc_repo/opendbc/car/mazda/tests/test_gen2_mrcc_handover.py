@@ -7,6 +7,7 @@ and released that at the handover, and openpilot's shorter gap could ask for les
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.mazda.carcontroller import ACCEL_CMD_SCALE
@@ -18,6 +19,14 @@ from openpilot.common.pid import PIDController
 from openpilot.common.realtime import DT_CTRL
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
+
+
+@pytest.fixture(autouse=True)
+def stalk_experimental_on(monkeypatch):
+  """27jwong's 4-bar demand, which these tests describe, is Bradley's STALK_EXPERIMENTAL toggle (default off)."""
+  from opendbc.car.mazda import bradley, carcontroller
+  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: True)
 HIGHWAY = 25.
 
 

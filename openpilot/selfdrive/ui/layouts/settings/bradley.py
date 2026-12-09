@@ -57,6 +57,10 @@ TOGGLES = (
    "<li><b>Experimental mode:</b> behind a moving car under 28 mph, the model's slower pace no longer holds a big gap " +
    "open. The model still handles stops, lights and any braking it asks for.</li></ul>" +
    "Applies whenever openpilot controls speed (Blended or openpilot mode). No effect in MRCC or MRCC S&G mode."),
+  (bradley.STALK_EXPERIMENTAL,
+   "4 Bars = Experimental",
+   "27jwong's stalk shortcut. <b>ON:</b> setting the distance to 4 bars turns on experimental mode and, in Blended " +
+   "mode, hands gas and brake straight to openpilot. <b>OFF:</b> 4 bars is just the longest following distance."),
   (bradley.STOCK_CRUISE_GESTURE,
    "Stock MRCC Gesture",
    "Plain Mazda radar cruise for one stretch of driving, with no openpilot gas or brake." +
@@ -83,7 +87,7 @@ LIVE_DISPLAY_TOGGLES = (
    "openpilot's driving personality follows the distance bars you set with the steering-wheel button, " +
    "the same setting the car shows on the dash." +
    "<ul><li><b>1 bar:</b> Aggressive</li><li><b>2 bars:</b> Standard</li><li><b>3 bars:</b> Relaxed</li>" +
-   "<li><b>4 bars:</b> Relaxed, plus experimental mode (unchanged)</li></ul>" +
+   "<li><b>4 bars:</b> Relaxed (plus experimental mode when 4 Bars = Experimental is on)</li></ul>" +
    "A personality picked in Settings holds until you next change the bars. Takes effect immediately."),
   (bradley.STEER_COLUMN,
    "Onroad Steering Column",
@@ -96,6 +100,10 @@ LIVE_DISPLAY_TOGGLES = (
    "<li><b>Clean curves:</b> share of curves taken with none of those</li>" +
    "<li><b>Torque limit:</b> how often the Mazda's torque rate limit held the steering back</li></ul>" +
    "Each drive's counts are also saved with the drive for Bradley Connect."),
+  (bradley.INFO_LINE,
+   "Onroad Info Line",
+   "One small line at the top of the driving screen: lateral tune · gas/brake mode and tune · following " +
+   "(personality, and close follow when it's on). <b>STOCK MRCC</b> and <b>4 BARS = EXP</b> appear when active."),
   (bradley.LOOKAHEAD_BAR,
    "Lookahead Bar",
    "A white bar across the driving path at the point the steering controller acts on: the model's action time " +
@@ -153,7 +161,7 @@ RESET_DESCRIPTION = (
 LONG_MODES = ("Blended", "openpilot", "MRCC", "MRCC S&G")
 LONG_MODE_DESCRIPTION = (
   "Who controls gas and brake. openpilot always steers." +
-  "<ul><li><b>Blended:</b> MRCC while cruising; crossfades to openpilot below 6.5 mph, at the 1-bar distance setting, " +
+  "<ul><li><b>Blended:</b> MRCC while cruising; crossfades to openpilot below 6.5 mph, at 4 distance bars (with 4 Bars = Experimental on), " +
   "in experimental mode, and when a lead car is closer than 0.9 s or under 12 s to impact.</li>" +
   "<li><b>openpilot:</b> openpilot controls speed at all times (camera-based; MRCC's request is ignored).</li>" +
   "<li><b>MRCC:</b> stock Mazda radar cruise controls speed at all times; openpilot passes its commands through " +
@@ -696,6 +704,7 @@ def render_long_owner_bar(state, content: rl.Rectangle, frame_width: int, frame_
   if state.alert.size == AlertSize.FULL or state.alert.critical:
     return
   _render_stock_cruise_label(content)
+  _render_info_line(content)
   share = _owner_share()
   if share is None:
     return
@@ -726,5 +735,47 @@ def _render_stock_cruise_label(content: rl.Rectangle) -> None:
     y = content.y + content.height - OWNER_BAR_HEIGHT - size - 34
     rl.draw_rectangle_rounded(rl.Rectangle(x - 24, y - 10, w + 48, size + 20), 0.4, 10, rl.Color(0, 0, 0, 170))
     rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0, OWNER_MRCC_COLOR)
+  except Exception:  # display only
+    pass
+
+
+# ---- the onroad info line: what this drive is running with ---------------------------------------------------------
+_info_cache = {"t": -10.0, "text": None}
+
+
+def _info_text():
+  now = time.monotonic()
+  if now - _info_cache["t"] < 2.0:
+    return _info_cache["text"]
+  _info_cache["t"] = now
+  try:
+    settings = bradley.load()
+    if not settings[bradley.INFO_LINE]:
+      _info_cache["text"] = None
+    else:
+      params = Params()
+      status = applied._read(applied.DRIVE_PATH)
+      used = {k: v for k, v in (status or {}).items() if k in settings} if status and applied._alive(status.get("pid")) else None
+      _info_cache["text"] = applied.info_line_text(settings, used, params.get_bool("BlendedACC"),
+                                           params.get("LongitudinalPersonality", return_default=True),
+                                           bradley.stock_cruise_shown())
+  except Exception:
+    _info_cache["text"] = None
+  return _info_cache["text"]
+
+
+def _render_info_line(content: rl.Rectangle) -> None:
+  """Centered just inside the top status edge, small and dim so it never competes with the speed."""
+  try:
+    text = _info_text()
+    if not text:
+      return
+    font = gui_app.font(FontWeight.MEDIUM)
+    size = 26
+    w = measure_text_cached(font, text, size).x
+    x = content.x + (content.width - w) / 2
+    y = content.y + 4
+    rl.draw_rectangle_rounded(rl.Rectangle(x - 16, y - 2, w + 32, size + 8), 0.5, 8, rl.Color(0, 0, 0, 120))
+    rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0, rl.Color(255, 255, 255, 200))
   except Exception:  # display only
     pass

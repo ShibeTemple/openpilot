@@ -23,7 +23,7 @@ DRIVE_PATH = os.path.join(ROOT, "bradley_applied_drive.json")
 BOOT_KEYS = (bradley.GHOST_MODE,)
 DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY, bradley.MRCC_SNG,
               bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
-              bradley.STOCK_CRUISE_GESTURE)
+              bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
 CURRENT, NEXT_DRIVE, RESTART, REBOOT = "current", "next_drive", "restart", "reboot"
@@ -38,6 +38,7 @@ NAMES = {
   bradley.BRADLEY_DISPLAY: "Bradley's Display",
   bradley.CLOSE_FOLLOW: "Low-Speed Close Follow",
   bradley.STOCK_CRUISE_GESTURE: "Stock MRCC Gesture",
+  bradley.STALK_EXPERIMENTAL: "4 Bars = Experimental",
   "long_mode": "Longitudinal Control",
 }
 
@@ -109,7 +110,7 @@ def _describe(key: str, old, new) -> str:
 def drive_changes(current: dict, used: dict) -> list[str]:
   changes = []
   for key in (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY,
-              bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE):
+              bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL):
     if key in used and used[key] != current[key]:
       changes.append(_describe(key, used[key], current[key]))
   if bradley.MRCC_ONLY in used and _long_mode(used) != _long_mode(current):
@@ -160,3 +161,29 @@ def status(onroad: bool) -> Status:
   if changes or notes:
     return Status(NEXT_DRIVE, "Ready: loads when the car starts", tuple(changes), tuple(notes))
   return Status(CURRENT, "Everything current")
+
+
+# ---- the onroad info line (drawn by selfdrive/ui/layouts/settings/bradley.py) ---------------------------------------
+PERSONALITY_NAMES = {0: "Aggressive", 1: "Standard", 2: "Relaxed"}
+
+
+def info_line_text(settings: dict, used: dict | None, blended: bool, personality, stock: bool) -> str:
+  """The drive's settings (what card started with when known, else the menu), e.g.
+  'Claude  |  Blended · 27jwong long  |  Relaxed'."""
+  run = dict(settings, **(used or {}))
+  lat = bradley.PROFILE_LABELS.get(run[bradley.LATERAL_PROFILE], run[bradley.LATERAL_PROFILE])
+  mode = "MRCC" if run[bradley.MRCC_ONLY] else "MRCC S&G" if run[bradley.MRCC_SNG] else ("Blended" if blended else "openpilot")
+  parts = [lat]
+  if mode in ("Blended", "openpilot"):
+    parts.append(f"{mode} · {'27jwong' if run[bradley.GEN2_LONG_TUNE] else 'MoreTore'} long")
+    follow = [PERSONALITY_NAMES.get(personality, "")]
+    if run[bradley.CLOSE_FOLLOW]:
+      follow.append("close follow")
+    if run.get(bradley.STALK_EXPERIMENTAL):
+      follow.append("4 bars = exp")
+    parts.append(" · ".join(f for f in follow if f))
+  else:
+    parts.append(mode)
+  if stock:
+    parts.append("STOCK MRCC")
+  return "  |  ".join(p for p in parts if p)
