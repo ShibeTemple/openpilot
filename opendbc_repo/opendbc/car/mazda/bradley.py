@@ -415,7 +415,8 @@ def _stock_gesture_enabled() -> bool:
 
 class StockCruiseGesture:
   """MRCC button (cruise on), then Cancel twice within STOCK_GESTURE_WINDOW_S and before a speed is set: the comma
-  sends the radar's own ACC message on untouched (stock gas, brake, hold and resume) until MRCC is turned off.
+  sends the radar's own ACC message on untouched (stock gas, brake, hold and resume) and doesn't steer, until MRCC is
+  turned off.
 
   Cancel with no speed set does nothing to stock MRCC, and the window opens only on the MRCC button, so the taps
   can't happen by accident mid-drive. Leaving the mode is the MRCC button again (cruise off) or the car turning off."""
@@ -467,6 +468,11 @@ def stock_cruise_update(cp, cs, out, cancel: bool, healthy: bool) -> bool:
     active = gesture.update(out.cruiseState.available, out.cruiseState.enabled, cancel, healthy)
     if active != before:
       _write_stock_cruise(active)
+    if active:
+      # stock MRCC is the car alone: openpilot sees cruise as off, so it neither engages nor steers (always-on lateral
+      # arms on cruiseState.available). The gesture reads the car's real state above, before this.
+      out.cruiseState.enabled = False
+      out.cruiseState.available = False
     return active
   except Exception:
     return False

@@ -157,6 +157,8 @@ class CarController(CarControllerBase):
           ti_apply_torque = apply_driver_steer_torque_limits(ti_new_torque, self.ti_apply_steer_last,
                                                     CS.out.steeringTorque, self.ccp)
 
+    if getattr(CS, "stock_cruise", False):  # Bradley's menu: stock MRCC is the car alone, openpilot doesn't steer
+      apply_torque = ti_apply_torque = 0
     self.apply_torque_last = apply_torque
     self.ti_apply_torque_last = ti_apply_torque
 

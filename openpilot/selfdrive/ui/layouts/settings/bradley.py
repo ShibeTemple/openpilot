@@ -72,11 +72,12 @@ TOGGLES = (
    "mode, hands gas and brake straight to openpilot. <b>OFF:</b> 4 bars is just the longest following distance."),
   (bradley.STOCK_CRUISE_GESTURE,
    "Stock MRCC Gesture",
-   "Plain Mazda radar cruise for one stretch of driving, with no openpilot gas or brake." +
+   "Plain Mazda radar cruise for one stretch of driving, with no openpilot gas, brake or steering." +
    "<ul><li><b>Start:</b> press the MRCC button to turn cruise on, then tap <b>Cancel twice</b> within 4 seconds, " +
    "before setting a speed. <b>STOCK MRCC</b> shows at the bottom of the screen.</li>" +
    "<li><b>While on:</b> the comma passes the radar's own cruise message to the car unchanged: MRCC's gas, brake, " +
-   "following distance, stops and its own 3-second auto-resume. Steering is unchanged.</li>" +
+   "following distance, stops and its own 3-second auto-resume. openpilot doesn't engage and doesn't steer " +
+   "(always-on lateral included): you steer.</li>" +
    "<li><b>End:</b> press the MRCC button to turn cruise off. The next time cruise comes on is openpilot's again.</li>" +
    "</ul>Only in Blended or openpilot mode (MRCC and MRCC S&G modes are stock already)."),
 )
