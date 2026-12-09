@@ -134,3 +134,26 @@ def test_closest_stalk_setting_still_hands_over_above_the_zone():
   for _ in range(300):
     sent = d.step(20., LongCtrlState.pid, 0.2, stock=op(0.2), distance_setting=1)
   assert d.cc.blend_coeff == 1. and sent == sent_as(0.2)
+
+
+def test_a_lead_handover_holds_until_the_lead_is_clearly_clear():
+  """Following at MRCC's own closest gap (~0.9 s) must not walk the crossfade up and down."""
+  from opendbc.car.mazda.carcontroller import LEAD_HOLD_S
+  d = Drive()
+  coeffs = []
+  for i in range(1500):  # 20 m/s, lead flickering between 0.85 s and 1.0 s of headway every half second
+    d_rel = 17.0 if (i // 50) % 2 == 0 else 20.0
+    CC = structs.CarControl(longActive=True)
+    CC.actuators.accel = 0.2
+    CC.actuators.longControlState = LongCtrlState.pid
+    CS = SimpleNamespace(out=SimpleNamespace(vEgo=20., standstill=False, steeringTorque=0., gasPressed=False),
+                         acc={"ACCEL_CMD": op(0.2), "ACC_ENABLED": 1, "RESUME": 0, "HOLD": 1}, op_crawl=False,
+                         distance_setting=3, cam_lkas=0, openpilot_lead_status=True, openpilot_lead_d_rel=d_rel,
+                         openpilot_lead_v_rel=0., openpilot_experimental_mode=False)
+    d.cc.update(CC.as_reader(), CS, 0)
+    coeffs.append(d.cc.blend_coeff)
+  assert min(coeffs[600:]) == 1.0  # handed over and stayed
+  for _ in range(round(LEAD_HOLD_S * 100) + 700):  # lead well clear (2 s): hands back after the hold
+    CS.openpilot_lead_d_rel = 60.
+    d.cc.update(CC.as_reader(), CS, 0)
+  assert d.cc.blend_coeff == 0.

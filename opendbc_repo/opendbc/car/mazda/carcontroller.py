@@ -23,10 +23,15 @@ TRANSITION_TIME_SLOPE = (3.0 - TRANSITION_TIME_MIN) / (55.0 * CV.MPH_TO_MS)  # s
 # the crossfade shortens as the lead closes in: nothing at a 2s gap, 3s off at 0.5s or less
 LEAD_PENALTY_HEADWAY = [0.5, 2.0]  # s of headway to the lead
 LEAD_PENALTY = [3.0, 0.0]  # s off the crossfade
-# an approaching lead hands over inside either threshold. No hysteresis: the crossfade's own
-# rate limit is what keeps a lead track flickering around a boundary from chattering the command.
+# an approaching lead hands over inside either threshold.
 LEAD_ENGAGE_HEADWAY = 0.9  # s of headway
 LEAD_ENGAGE_TTC = 12.0  # s to impact
+# Bradley's menu: and stays handed over until the lead is clearly clear of both, for LEAD_HOLD_S. Without this,
+# following at ~0.9 s (MRCC's own closest gap) or a lead track flickering across a threshold walked the crossfade
+# up and down between two commands that disagree, which the driver feels as a restless, bumpy pedal.
+LEAD_RELEASE_HEADWAY = 1.2  # s of headway
+LEAD_RELEASE_TTC = 18.0  # s to impact
+LEAD_HOLD_S = 2.0
 # a closing lead is urgent and crossfades in at half the time; one that is merely close, with
 # nothing else asking for openpilot, takes half again as long
 LEAD_TTC_TRANSITION_SCALE = 0.5
@@ -96,6 +101,7 @@ class CarController(CarControllerBase):
     self.lead_velocity = 0.0
     # factor for blending stock MRCC and openpilot long. 0 is fully stock, 1 is fully openpilot
     self.blend_coeff = 0.0
+    self.lead_hold_frames = 0  # Bradley's menu: a lead handover holds until the lead is clear for LEAD_HOLD_S
     # seconds for a full crossfade in either direction; recomputed every cycle
     self.transition_time = TRANSITION_TIME_MIN
 
@@ -217,7 +223,7 @@ class CarController(CarControllerBase):
         self.accel_smoother.reset()
       if self.CP.openpilotLongitudinalControl and CC.longActive:
         stock_acc = CS.acc["ACCEL_CMD"]
-        op_accel = self.accel_smoother.update(float(CC.actuators.accel), CC.actuators.longControlState)
+        op_accel = self.accel_smoother.update(float(CC.actuators.accel), CC.actuators.longControlState, CS.out.vEgo)
         op_acc = (op_accel * ACCEL_CMD_SCALE) + 2000
         # stock reads a 4000 sentinel until MRCC engages, which is no request to measure against
         if CS.acc["ACC_ENABLED"]:
@@ -282,7 +288,13 @@ class CarController(CarControllerBase):
         cem_to_op = experimental_mode
         ttc_to_op = lead_ttc < LEAD_ENGAGE_TTC
         headway_to_op = lead_headway < LEAD_ENGAGE_HEADWAY
-        blend_to_op = crawl_to_op or manual_to_op or cem_to_op or ttc_to_op or headway_to_op
+        if ttc_to_op or headway_to_op or (self.lead_hold_frames > 0 and lead_status and
+                                          (lead_headway < LEAD_RELEASE_HEADWAY or lead_ttc < LEAD_RELEASE_TTC)):
+          self.lead_hold_frames = round(LEAD_HOLD_S / DT_CTRL)
+        elif self.lead_hold_frames > 0:
+          self.lead_hold_frames -= 1
+        lead_held = self.lead_hold_frames > 0
+        blend_to_op = crawl_to_op or manual_to_op or cem_to_op or ttc_to_op or headway_to_op or lead_held
 
         # A closing lead shortens the crossfade whatever else is asking; a close one only
         # lengthens it when it is the sole reason, so it never slows a crawl, manual or CEM handover.
