@@ -90,6 +90,7 @@ class CarController(CarControllerBase):
     self.hold_whole_stop = holds_whole_stop(CP)  # Bradley's menu: HOLD for the whole stop under openpilot long
     self.go_frames = 0  # 50 Hz frames of "go" at a standstill
     self.stuck_logged = False
+    self.stop_log_frames = 0  # Bradley: 50 Hz frames stopped under openpilot long, for the standstill trace
     self.cancel_delay = Timer(0.07) # 70ms delay to try to avoid a race condition with stock system
     self.acc_filter = FirstOrderFilter(0.0, .1, DT_CTRL, initialized=False)
     self.long_active_last = False
@@ -125,6 +126,32 @@ class CarController(CarControllerBase):
       return True
     period = round((RESUME_PRESS_S + RESUME_GAP_S) * 50)
     return self.go_frames % period >= round(RESUME_PRESS_S * 50)
+
+  def _trace_standstill(self, CC, CS, hold, resume) -> None:
+    """Bradley: a drive-log line 3 s into every stop under openpilot long, then every 10 s, and one as it ends. It
+    shows whether openpilot is asking to go and what the radar and the comma are each sending, which is what tells a
+    planner that never says go from a car that won't answer it. 50 Hz (called from the ACC block)."""
+    try:
+      stopped = bool(CS.out.standstill and CC.longActive)
+      if stopped:
+        self.stop_log_frames += 1
+      due = stopped and self.stop_log_frames >= 150 and (self.stop_log_frames - 150) % 500 == 0
+      ended = not stopped and self.stop_log_frames >= 150
+      if due or ended:
+        stock = getattr(getattr(CS, "cp", None), "vl", {}).get("ACC", {})
+        carlog.warning("mazda gen2 standstill %s: stopped_s=%.1f state=%s accel=%.2f resume_req=%s go_frames=%d "
+                       "launch_frames=%d blend=%.2f crawl=%s sent: accel_cmd=%s hold=%s resume=%s acc_enabled=%s | "
+                       "radar: accel_cmd=%s hold=%s resume=%s acc_enabled=%s | gas=%s brake=%s v=%.2f long_active=%s",
+                       "ended" if ended else "holding", self.stop_log_frames / 50, CC.actuators.longControlState,
+                       CC.actuators.accel, CC.cruiseControl.resume, self.go_frames, self.launch_frames,
+                       self.blend_coeff, getattr(CS, "op_crawl", None), CS.acc.get("ACCEL_CMD"), hold, resume,
+                       CS.acc.get("ACC_ENABLED"), stock.get("ACCEL_CMD"), stock.get("HOLD"), stock.get("RESUME"),
+                       stock.get("ACC_ENABLED"), CS.out.gasPressed, getattr(CS.out, "brakePressed", None),
+                       CS.out.vEgo, CC.longActive)
+      if not stopped:
+        self.stop_log_frames = 0
+    except Exception:
+      self.stop_log_frames = 0
 
   def update(self, CC, CS, now_nanos):
     _projection = self.learning_projection_observer
@@ -406,6 +433,7 @@ class CarController(CarControllerBase):
         elif self.go_frames == 0:
           self.stuck_logged = False
         self.resume_last = resume
+        self._trace_standstill(CC, CS, hold, resume)  # Bradley: the drive log only
         if not self.CP.openpilotLongitudinalControl:  # Bradley's menu: MRCC-only passes stock HOLD/RESUME through
           hold, resume = bool(CS.acc["HOLD"]), bool(CS.acc["RESUME"])  # Bradley's menu
         can_sends.append(mazdacan.create_acc_cmd(self.packer, CS.acc, hold, resume))
