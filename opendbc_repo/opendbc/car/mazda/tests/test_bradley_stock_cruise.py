@@ -142,6 +142,55 @@ def test_carstate_hook_needs_the_cx30_openpilot_long_and_the_toggle(monkeypatch)
   assert not frame(True, 0)
 
 
+def test_stock_mode_hides_cruise_from_openpilot(monkeypatch):
+  # openpilot sees cruise off, so it neither engages nor arms always-on lateral; the gesture still reads the real state
+  monkeypatch.setattr(bradley, "_stock_gesture_enabled", lambda: True)
+  monkeypatch.setattr(bradley, "_write_stock_cruise", lambda active: None)
+  cp = SimpleNamespace(carFingerprint=bradley.CAR.MAZDA_CX_30, openpilotLongitudinalControl=True)
+  cs = SimpleNamespace()
+
+  def frame(available, cancel, enabled=False):
+    out = SimpleNamespace(cruiseState=SimpleNamespace(available=available, enabled=enabled))
+    return bradley.stock_cruise_update(cp, cs, out, cancel, True), out
+  frame(False, 0)
+  _, out = frame(True, 0)
+  assert out.cruiseState.available  # ordinary cruise on: untouched
+  for cancel in (1, 0, 1, 0):
+    active, out = frame(True, cancel)
+  assert active and not out.cruiseState.available and not out.cruiseState.enabled
+  active, out = frame(True, 0, enabled=True)  # a speed set on MRCC: still the car alone
+  assert active and not out.cruiseState.enabled and not out.cruiseState.available
+  active, out = frame(False, 0)  # MRCC off: the mode ends
+  assert not active
+
+
+@pytest.fixture
+def steering(monkeypatch):
+  from opendbc.car.mazda import mazdacan
+  torques = []
+  real = mazdacan.create_steering_control
+
+  def record(packer, CP, frame, apply_torque, *a, **k):
+    torques.append(apply_torque)
+    return real(packer, CP, frame, apply_torque, *a, **k)
+  monkeypatch.setattr(mazdacan, "create_steering_control", record)
+  return torques
+
+
+@pytest.mark.parametrize("stock_cruise", [True, False])
+def test_stock_mode_sends_no_steering_torque(sent, steering, stock_cruise):
+  d = Drive()
+  for _ in range(200):  # even if openpilot were somehow steering, stock mode sends none
+    CC = structs.CarControl(longActive=True, latActive=True)
+    CC.actuators.torque = 0.5
+    CC.actuators.longControlState = LongCtrlState.pid
+    actuators, _ = d.cc.update(CC.as_reader(), _cs(stock_cruise, op(0.3)), 0)
+  if stock_cruise:
+    assert steering and all(t == 0 for t in steering) and actuators.torque == 0
+  else:
+    assert max(steering) > 0
+
+
 def test_four_bars_is_just_the_farthest_gap_with_the_toggle_off(monkeypatch):
   from opendbc.car.mazda import carcontroller
   monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: False)
