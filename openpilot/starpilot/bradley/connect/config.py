@@ -70,13 +70,19 @@ def forget() -> None:
   save(server="", device_id="", token="", server_name="", paired_at=0, pin="")
 
 
+SPARE_HTTPS_PORT = 8444
+
+
 def server_candidates(text: str) -> list[str]:
   """What to try, in order, for what was typed. Raises ValueError.
 
   'https://x' / 'http://x'       -> as typed
-  'nas:9000', '192.168.1.20'     -> http:// and the server's device port (8640) unless a port is given
+  'nas', 'nas:9000'              -> http:// and the server's device port (8640) unless a port is given
   'bc.tail1234.ts.net'           -> https:// (tailscale serve)
-  'bradley-connect.comma.internal' (any dotted name, no port) -> https:// first, then http://<name>:8640
+  'comma.internal', '100.109.45.11' (any dotted name or an address, no port)
+                                 -> https:// on 443, then on SPARE_HTTPS_PORT (8444, DEVOPS.md's spare port when
+                                    something else owns 443), then http://<host>:8640. Typing the address without its
+                                    port reached only 8640, which a server publishing HTTPS on 8444 doesn't serve.
   'bc.comma.internal:8444', '100.109.45.11:8444' (a dotted name or address with a port other than 8640)
                                  -> https:// first, then http://, both on that port (HTTPS published on a spare port
                                     because something else owns 443)
@@ -95,11 +101,12 @@ def server_candidates(text: str) -> list[str]:
     return [_normalize("https://" + text)]
   try:
     ipaddress.ip_address(host)
-    is_name = False
+    is_name, is_ip = False, True
   except ValueError:
-    is_name = "." in host
-  if is_name and port is None and not parts.path:
-    return [_normalize("https://" + text), _normalize("http://" + text)]
+    is_name, is_ip = "." in host, False
+  if (is_name or is_ip) and port is None and not parts.path:
+    bracketed = f"[{host}]" if ":" in host else host
+    return [_normalize("https://" + text), _normalize(f"https://{bracketed}:{SPARE_HTTPS_PORT}"), _normalize("http://" + text)]
   if port is not None and port != DEFAULT_PORT and not parts.path and ("." in host or ":" in host):
     return [_normalize("https://" + text), _normalize("http://" + text)]
   return [_normalize("http://" + text)]

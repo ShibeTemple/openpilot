@@ -15,22 +15,25 @@ def store(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("text, url", [
-  ("192.168.1.20", "http://192.168.1.20:8640"),
+  ("192.168.1.20", "https://192.168.1.20"),
   (" nas:9000/ ", "http://nas:9000"),
   ("bradley-connect.tail1234.ts.net", "https://bradley-connect.tail1234.ts.net"),
   ("http://bradley-connect.tail1234.ts.net", "http://bradley-connect.tail1234.ts.net"),
   ("bradley-connect:8640", "http://bradley-connect:8640"),
   ("https://connect.example.com/", "https://connect.example.com"),
   ("http://100.101.102.103", "http://100.101.102.103:8640"),
-  ("[fd7a:115c:a1e0::1]", "http://[fd7a:115c:a1e0::1]:8640"),
+  ("[fd7a:115c:a1e0::1]", "https://[fd7a:115c:a1e0::1]"),
 ])
 def test_server_address(text, url):
   assert config.normalize_server(text) == url
 
 
 @pytest.mark.parametrize("text, urls", [
-  ("bradley-connect.comma.internal", ["https://bradley-connect.comma.internal", "http://bradley-connect.comma.internal:8640"]),
-  ("comma.internal", ["https://comma.internal", "http://comma.internal:8640"]),
+  ("bradley-connect.comma.internal", ["https://bradley-connect.comma.internal", "https://bradley-connect.comma.internal:8444",
+                                      "http://bradley-connect.comma.internal:8640"]),
+  ("comma.internal", ["https://comma.internal", "https://comma.internal:8444", "http://comma.internal:8640"]),
+  ("100.109.45.11", ["https://100.109.45.11", "https://100.109.45.11:8444", "http://100.109.45.11:8640"]),
+  ("[fd7a:115c:a1e0::1]", ["https://[fd7a:115c:a1e0::1]", "https://[fd7a:115c:a1e0::1]:8444", "http://[fd7a:115c:a1e0::1]:8640"]),
   ("https://192.168.1.20", ["https://192.168.1.20"]),
   ("bradley-connect.comma.internal:8640", ["http://bradley-connect.comma.internal:8640"]),
   ("nas", ["http://nas:8640"]),
@@ -293,7 +296,7 @@ def test_pairing_moves_past_an_address_that_only_answers_502(store, monkeypatch)
   monkeypatch.setattr(daemon.Client, "json", fake_json)
   with pytest.raises(RuntimeError, match="Can't reach the server.*answered 502.*comma.internal:8444"):
     daemon.pair("comma.internal", "ABCD1234")
-  assert calls == ["https://comma.internal", "http://comma.internal:8640"]
+  assert calls == ["https://comma.internal", "https://comma.internal:8444", "http://comma.internal:8640"]
 
 
 def test_set_up_starts_with_bradleys_server_until_one_is_saved(store):
@@ -330,3 +333,25 @@ def test_pairing_reports_what_tailscales_dns_answered(store, monkeypatch, ip, sa
   monkeypatch.setattr(daemon.Client, "json", gone)
   with pytest.raises(RuntimeError, match=says):
     daemon.pair("comma.internal", "ABCD1234")
+
+
+def test_pairing_moves_past_another_site_to_the_spare_port(store, monkeypatch):
+  calls = []
+
+  def fake_json(self, method, path, payload=None, **kwargs):
+    calls.append(self.base)
+    if self.base == "https://100.109.45.11":
+      raise ValueError("an HTML page")  # a reverse proxy's default site on 443
+    return {"token": "t", "device_id": "d", "server_name": "Bradley Connect"}
+  monkeypatch.setattr(daemon.Client, "json", fake_json)
+  cfg = daemon.pair("100.109.45.11", "ABCD1234")
+  assert cfg["server"] == "https://100.109.45.11:8444"
+  assert calls == ["https://100.109.45.11", "https://100.109.45.11:8444"]
+
+
+def test_only_other_sites_still_says_so(store, monkeypatch):
+  def fake_json(self, *a, **k):
+    raise ValueError("an HTML page")
+  monkeypatch.setattr(daemon.Client, "json", fake_json)
+  with pytest.raises(RuntimeError, match="isn't Bradley Connect"):
+    daemon.pair("https://example.com", "ABCD1234")

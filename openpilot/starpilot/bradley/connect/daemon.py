@@ -263,6 +263,7 @@ def pair(server: str, code: str) -> dict:
   body = {"code": code.strip().upper().replace(" ", ""), "name": "comma", **device_info()}
   tailscale = config.load()["tailscale"]
   unreachable: list[str] = []
+  not_bc: list[str] = []
   for base in candidates:
     pin = ""
     try:
@@ -286,13 +287,19 @@ def pair(server: str, code: str) -> dict:
       raise RuntimeError("That pairing code is wrong or expired" if status in (400, 403, 404) else f"Server error {status}") from e
     except (requests.ConnectionError, requests.Timeout):
       continue  # try the next address
-    except ValueError as e:
-      raise RuntimeError("That address answered, but it isn't Bradley Connect") from e
+    except ValueError:
+      not_bc.append(base)  # something else on that port (e.g. a reverse proxy's default page): try the next
+      continue
     if not isinstance(reply, dict) or not reply.get("token") or not reply.get("device_id"):
-      raise RuntimeError("That address answered, but it isn't Bradley Connect")
+      not_bc.append(base)
+      continue
     return config.save(server=base, token=str(reply["token"]), device_id=str(reply["device_id"]), pin=pin,
                        server_name=str(reply.get("server_name") or ""), paired_at=int(time.time()))  # noqa: TID251 wall-clock
+  if not_bc and len(not_bc) == len(candidates):
+    raise RuntimeError("That address answered, but it isn't Bradley Connect")
   hint = "" if tailscale else " If it is only on your tailnet, turn on Tailscale on this screen first."
+  if not_bc:
+    hint += " (" + "; ".join(f"{b} answered, but isn't Bradley Connect" for b in not_bc) + ".)"
   host = urlsplit(candidates[0]).hostname or ""
   if tailscale and "." in host and not _is_ip(host) and not host.endswith(".ts.net") and not _system_resolves(host):
     from openpilot.starpilot.bradley.connect import tailscale as ts
