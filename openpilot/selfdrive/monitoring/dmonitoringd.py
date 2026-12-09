@@ -4,7 +4,8 @@ import time
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process
-from openpilot.selfdrive.monitoring.policy import DriverMonitoring
+from openpilot.selfdrive.monitoring.policy import DRIVER_MONITOR_SETTINGS, DriverMonitoring
+from opendbc.car.mazda.bradley import driver_monitoring_policy
 from openpilot.starpilot.aol.runtime import monitoring_lateral_engaged
 from openpilot.starpilot.feature_runtime import requested as feature_requested
 
@@ -18,7 +19,8 @@ def dmonitoringd_thread():
   required = ['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2']
   sm = messaging.SubMaster(required + (['aolAxisState', 'aolSafetyWire'] if aol_replay else []), poll='driverStateV2')
 
-  DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=params.get_bool("AlwaysOnDM"))
+  DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=params.get_bool("AlwaysOnDM"),
+                       settings=DRIVER_MONITOR_SETTINGS(policy=driver_monitoring_policy()))
   demo_mode=False
 
   # 20Hz <- dmonitoringmodeld

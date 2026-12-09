@@ -24,7 +24,7 @@ BOOT_KEYS = (bradley.GHOST_MODE,)
 DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY, bradley.MRCC_SNG,
               bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
               bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP)
+              bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
 CURRENT, NEXT_DRIVE, RESTART, REBOOT = "current", "next_drive", "restart", "reboot"
@@ -41,6 +41,7 @@ NAMES = {
   bradley.STOCK_CRUISE_GESTURE: "Stock MRCC Gesture",
   bradley.STALK_EXPERIMENTAL: "4 Bars = Experimental",
   bradley.BLENDED_FROGPILOT_STOP: "Blended Stop & Go: mazda-frogpilot",
+  bradley.DRIVER_MONITORING: "Driver Monitoring",
   "long_mode": "Longitudinal Control",
 }
 
@@ -113,6 +114,8 @@ def _describe(key: str, old, new) -> str:
     return f"{NAMES[key]} {bradley.PROFILE_LABELS.get(old, old)} → {bradley.PROFILE_LABELS.get(new, new)}"
   if key == "long_mode":
     return f"{NAMES[key]} {LONG_MODE_NAMES.get(old, old)} → {LONG_MODE_NAMES.get(new, new)}"
+  if key == bradley.DRIVER_MONITORING:
+    return f"{NAMES[key]} {bradley.DM_LABELS.get(old, old)} → {bradley.DM_LABELS.get(new, new)}"
   return f"{NAMES.get(key, key)} {'on' if new else 'off'}"
 
 

@@ -187,6 +187,33 @@ LONG_MODE_DESCRIPTION = (
   "In every mode the stock ACC command is relayed through the comma, so a comma fault still interrupts MRCC.")
 
 
+DM_POLICIES = tuple((key, bradley.DM_LABELS[key]) for key in bradley.DM_POLICIES)
+DM_DESCRIPTION = (
+  "How strictly openpilot checks that you are watching the road. Takes effect at the next drive (or restart)." +
+  "<ul><li><b>StarPilot:</b> this branch's policy. Alerts after 5, 8 and 13 s looking away (5, 15 and 25 s without " +
+  "touching the wheel when the camera can't see you). Two red alerts lock openpilot out for 1, then 5, 15 and 30 " +
+  "minutes, and the count carries over to later drives.</li>" +
+  "<li><b>FrogPilot:</b> mazda-frogpilot's policy. Alerts after 3, 5 and 11 s looking away (15, 24 and 30 s on the " +
+  "wheel), no alerts while stopped. Three red alerts or 30 s of red lock you out until the car is turned off; " +
+  "nothing carries over.</li>" +
+  "<li><b>Relaxed:</b> alerts after 8, 13 and 20 s looking away (30, 45 and 60 s on the wheel); lockout as FrogPilot.</li></ul>" +
+  "All three keep the camera, the red \"disengage\" alert, and the slowdown when a red alert goes unanswered.")
+
+
+def _dm_callback(item, index: int) -> None:
+  try:
+    bradley.save(bradley.DRIVER_MONITORING, DM_POLICIES[index][0])
+  except (OSError, ValueError):
+    cloudlog.exception("bradley menu: failed to save driver monitoring policy")
+  item.action_item.set_selected_button(_current_dm_policy())
+  _request_restart()
+
+
+def _current_dm_policy() -> int:
+  current = bradley.load()[bradley.DRIVER_MONITORING]
+  return next((i for i, (key, _) in enumerate(DM_POLICIES) if key == current), 0)
+
+
 def _request_restart() -> None:
   Params().put_bool("OnroadCycleRequested", True, block=True)
   _status_cache["t"] = -10.0
@@ -651,6 +678,14 @@ def bradley_menu_items() -> list:
   lat_holder["item"] = lateral
   lateral.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
   items.append(lateral)
+
+  dm_holder = {}
+  dm = multiple_button_item(lambda: tr("Driver Monitoring"), lambda: tr(DM_DESCRIPTION),
+                            buttons=[lambda n=n: tr(n) for _, n in DM_POLICIES], selected_index=_current_dm_policy(),
+                            button_width=230, callback=lambda index, h=dm_holder: _dm_callback(h["item"], index),
+                            icon="monitoring.png")
+  dm_holder["item"] = dm
+  items.append(dm)
 
   learned_view = LearnedTuneView()
   learned = button_item(lambda: tr("Learned Tune: ") + PROFILE_NAMES.get(bradley.load()[bradley.LATERAL_PROFILE], ""),

@@ -94,7 +94,20 @@ INFO_LINE = "BradleyInfoLine"
 # onroad: a white bar across the path where the steering controller looks ahead to (the model's action time). Read live.
 LOOKAHEAD_BAR = "BradleyLookaheadBar"
 
+# driver monitoring policy (read by dmonitoringd when a drive starts):
+#   starpilot: this branch's upstream policy. Camera alerts at 5 / 8 / 13 s of distraction, wheel-touch at 5 / 15 / 25 s;
+#              2 red alerts (or one unanswered) lock openpilot out for 1, 5, 15, then 30 minutes, kept across drives.
+#   frogpilot: mazda-frogpilot's older policy. Camera alerts at 3 / 5 / 11 s, wheel-touch at 15 / 24 / 30 s; no alerts at
+#              a standstill (not below 10 km/h); 3 red alerts or 30 s of red lock out for the rest of that drive only.
+#   relaxed:   camera alerts at 8 / 13 / 20 s, wheel-touch at 30 / 45 / 60 s, lockout as frogpilot.
+# Every policy keeps the camera, the red "disengage" alert and the slowdown when red goes unanswered.
+DRIVER_MONITORING = "BradleyDriverMonitoring"
+DM_STARPILOT, DM_FROGPILOT, DM_RELAXED = "starpilot", "frogpilot", "relaxed"
+DM_POLICIES = (DM_STARPILOT, DM_FROGPILOT, DM_RELAXED)
+DM_LABELS = {DM_STARPILOT: "StarPilot", DM_FROGPILOT: "FrogPilot", DM_RELAXED: "Relaxed"}
+
 DEFAULTS = {
+  DRIVER_MONITORING: DM_STARPILOT,
   TIRE_CORRECTION: False,
   LATERAL_PROFILE: JWONG,
   GEN2_LONG_TUNE: True,
@@ -175,6 +188,9 @@ def load() -> dict:
       if k == LATERAL_PROFILE:
         if v in LATERAL_PROFILES:
           settings[k] = v
+      elif k == DRIVER_MONITORING:
+        if v in DM_POLICIES:
+          settings[k] = v
       elif k in DEFAULTS:
         settings[k] = bool(v)
   except (OSError, ValueError, AttributeError):
@@ -187,6 +203,10 @@ def save(key: str, value) -> None:
   if key == LATERAL_PROFILE:
     if value not in LATERAL_PROFILES:
       raise ValueError(f"unknown lateral profile {value!r}")
+    settings[key] = value
+  elif key == DRIVER_MONITORING:
+    if value not in DM_POLICIES:
+      raise ValueError(f"unknown driver monitoring policy {value!r}")
     settings[key] = value
   else:
     settings[key] = bool(value)
@@ -483,3 +503,11 @@ def stock_cruise_send(cc_self, packer, cs, send_now: bool):
   if send_now:  # 50 Hz, as the ordinary GEN2 path sends it
     sends.append(mazdacan.create_acc_cmd(packer, stock, bool(stock["HOLD"]), bool(stock["RESUME"])))
   return sends, ((stock["ACCEL_CMD"] - 2000) / 200 if stock["ACC_ENABLED"] else None)
+
+
+def driver_monitoring_policy() -> str:
+  """The driver monitoring policy for this drive (dmonitoringd reads it once at start). Unknown or unreadable: starpilot."""
+  try:
+    return load()[DRIVER_MONITORING]
+  except Exception:
+    return DM_STARPILOT

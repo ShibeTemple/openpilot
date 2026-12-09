@@ -23,17 +23,26 @@ def to_percent(v):
 #  We recommend that you do not change these numbers from the defaults.
 # ******************************************************************************************
 
+# Bradley's driver monitoring policies (opendbc.car.mazda.bradley.DM_POLICIES): alert timings in seconds of distraction
+# (camera) or of no wheel touch (wheel-touch fallback), and how a lockout ends
+POLICY_TIMEOUTS = {
+  # (vision alert 1, 2, 3), (wheel-touch alert 1, 2, 3)
+  "starpilot": ((5., 8., 13.), (5., 15., 25.)),
+  "frogpilot": ((3., 5., 11.), (15., 24., 30.)),  # mazda-frogpilot: pre / prompt / terminal
+  "relaxed": ((8., 13., 20.), (30., 45., 60.)),
+}
+
+
 class DRIVER_MONITOR_SETTINGS:
-  def __init__(self):
+  def __init__(self, policy="starpilot"):
+    self.policy = policy if policy in POLICY_TIMEOUTS else "starpilot"
     # https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=OJ:L_202501899
     self._ALERT_MIN_SPEED = 2.8  # 10 km/h
 
-    self._WHEELTOUCH_POLICY_ALERT_1_TIMEOUT = 5.
-    self._WHEELTOUCH_POLICY_ALERT_2_TIMEOUT = 15.
-    self._WHEELTOUCH_POLICY_ALERT_3_TIMEOUT = 25.
-    self._VISION_POLICY_ALERT_1_TIMEOUT = 5.
-    self._VISION_POLICY_ALERT_2_TIMEOUT = 8.
-    self._VISION_POLICY_ALERT_3_TIMEOUT = 13.
+    vision, wheeltouch = POLICY_TIMEOUTS[self.policy]
+    self._WHEELTOUCH_POLICY_ALERT_1_TIMEOUT, self._WHEELTOUCH_POLICY_ALERT_2_TIMEOUT, \
+      self._WHEELTOUCH_POLICY_ALERT_3_TIMEOUT = wheeltouch
+    self._VISION_POLICY_ALERT_1_TIMEOUT, self._VISION_POLICY_ALERT_2_TIMEOUT, self._VISION_POLICY_ALERT_3_TIMEOUT = vision
 
     # no response = alert_3 sustained for certain amount of time
     self._NO_RESPONSE_TIMEOUT = 5.
@@ -42,6 +51,14 @@ class DRIVER_MONITOR_SETTINGS:
     self._MAX_ALERT_3 = 2
     self._MAX_NO_RESPONSE = 1
     self._LOCKOUT_TIMES = [int(60 * n_min / DT_DMON) for n_min in [1, 5, 15, 30]]
+    # starpilot: timed lockouts that escalate and outlast the drive. frogpilot / relaxed (mazda-frogpilot's rule): locked
+    # out for the rest of this drive after 3 red alerts, 30 s of red in all, or a red that goes unanswered
+    self._LOCKOUT_FOR_DRIVE = self.policy != "starpilot"
+    if self._LOCKOUT_FOR_DRIVE:
+      self._MAX_ALERT_3 = 3
+    self._MAX_ALERT_3_TIME = int(30 / DT_DMON)
+    # mazda-frogpilot holds alerts back only at a standstill; starpilot below _ALERT_MIN_SPEED
+    self._LOWSPEED_IS_STANDSTILL = self.policy == "frogpilot"
 
     self._TIMEOUT_RECOVERY_FACTOR_MAX = 5.
     self._TIMEOUT_RECOVERY_FACTOR_MIN = 1.25
@@ -154,8 +171,10 @@ class DriverMonitoring:
     self.cnt_since_alert_3 = 0
     self.no_response_timeout = int(self.settings._NO_RESPONSE_TIMEOUT / DT_DMON)
     self.no_response_cnt = 0
-    self.lockout_active = Params().get_bool("DriverTooDistracted")
+    # a lockout for the drive ends with the drive: one left over from a timed (starpilot) lockout doesn't carry over
+    self.lockout_active = False if self.settings._LOCKOUT_FOR_DRIVE else Params().get_bool("DriverTooDistracted")
     self.lockout_count = Params().get("DriverLockoutCount") or 0
+    self.alert_3_time = 0
     self.lockout_duration = self.settings._LOCKOUT_TIMES[min(max(self.lockout_count - 1, 0), len(self.settings._LOCKOUT_TIMES) - 1)]
     self.lockout_time_elapsed = 0
     self.step_change = 0.
@@ -315,14 +334,18 @@ class DriverMonitoring:
     self.alert_level = AlertLevel.none
     self.driver_interacting = driver_engaged
 
-    if self.alert_3_cnt >= self.settings._MAX_ALERT_3 or self.no_response_cnt >= self.settings._MAX_NO_RESPONSE:
+    if self.settings._LOCKOUT_FOR_DRIVE:
+      if self.alert_3_cnt >= self.settings._MAX_ALERT_3 or self.no_response_cnt >= self.settings._MAX_NO_RESPONSE or \
+         self.alert_3_time >= self.settings._MAX_ALERT_3_TIME:
+        self.lockout_active = True  # until the car is turned off: nothing counts down, nothing is kept for the next drive
+    elif self.alert_3_cnt >= self.settings._MAX_ALERT_3 or self.no_response_cnt >= self.settings._MAX_NO_RESPONSE:
       if not self.lockout_active:
         self.lockout_count += 1
         self.lockout_duration = self.settings._LOCKOUT_TIMES[min(self.lockout_count - 1, len(self.settings._LOCKOUT_TIMES) - 1)]
         Params().put("DriverLockoutCount", self.lockout_count)
       self.lockout_active = True
 
-    if self.lockout_active:
+    if self.lockout_active and not self.settings._LOCKOUT_FOR_DRIVE:
       self.lockout_time_elapsed += 1
       if self.lockout_time_elapsed > self.lockout_duration:
         self.lockout_active = False
@@ -371,6 +394,7 @@ class DriverMonitoring:
     if self.awareness <= 0.:
       # terminal alert: disengagement required
       self.alert_level = AlertLevel.three
+      self.alert_3_time += 1
       if awareness_prev > 0.:
         self.alert_3_cnt += 1
         self.cnt_since_alert_3 = 0
@@ -391,7 +415,7 @@ class DriverMonitoring:
 
     dm.lockout = self.lockout_active
     dm.lockoutCount = self.lockout_count
-    if self.lockout_active:
+    if self.lockout_active and not self.settings._LOCKOUT_FOR_DRIVE:  # 0: until the car is turned off
       dm.lockoutMinutesRemaining = max(1, round((self.lockout_duration - self.lockout_time_elapsed) * DT_DMON / 60.))
     dm.alert3Count = self.alert_3_cnt
     dm.noResponseCount = self.no_response_cnt
@@ -442,7 +466,7 @@ class DriverMonitoring:
       car_speed = sm['carState'].vEgo
       enabled = sm['selfdriveState'].enabled or aol_lateral_engaged
       wrong_gear = sm['carState'].gearShifter not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
-      lowspeed = car_speed < self.settings._ALERT_MIN_SPEED
+      lowspeed = sm['carState'].standstill if self.settings._LOWSPEED_IS_STANDSTILL else car_speed < self.settings._ALERT_MIN_SPEED
       driver_engaged = sm['carState'].steeringPressed or sm['carState'].gasPressed
       brake_disengage_prob = sm['modelV2'].meta.disengagePredictions.brakeDisengageProbs[0] # brake disengage prob in next 2s
       steering_angle_deg = sm['carState'].steeringAngleDeg
