@@ -44,6 +44,19 @@ TOGGLES = (
    "<li><b>Go-delay at a stop:</b> ON 0.2 s of steady 'go' before pulling away · OFF none</li>" +
    "<li><b>Actuator delay, stop accel, start speed:</b> same either way (0.35 s, −0.5 m/s², 0.2 m/s)</li></ul>" +
    "No effect in MRCC mode. In MRCC S&G mode only the go-delay matters (it times when the comma releases a stop)."),
+  (bradley.CLOSE_FOLLOW,
+   "Low-Speed Close Follow",
+   "How openpilot follows in slow traffic, in every personality and in experimental mode. <b>OFF</b> = StarPilot's " +
+   "following, unchanged." +
+   "<ul><li><b>Gap in slow traffic:</b> about a car length at a crawl instead of two-plus. Matching the car ahead: " +
+   "~7 m at 5 mph, 8 m at 8 mph (was 11), 16 m at 20 mph, normal from about 28 mph.</li>" +
+   "<li><b>Safety margin:</b> the full gap comes back at once whenever the car ahead brakes or you are closing on it; " +
+   "the short gap returns gradually.</li>" +
+   "<li><b>Stops:</b> land at the planned gap (~6 m from the camera, about a car length) instead of rolling 2 m or " +
+   "more closer behind a braking car.</li>" +
+   "<li><b>Experimental mode:</b> behind a moving car under 28 mph, the model's slower pace no longer holds a big gap " +
+   "open. The model still handles stops, lights and any braking it asks for.</li></ul>" +
+   "Applies whenever openpilot controls speed (Blended or openpilot mode). No effect in MRCC or MRCC S&G mode."),
 )
 
 DISPLAY_TOGGLE = (

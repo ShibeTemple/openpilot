@@ -22,6 +22,9 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   Ghost Mode, the status row, the onroad steering column and lookahead bar: hook lists in starpilot/bradley/*.py
   - starpilot/longitudinal/vehicle_policy.py:            mazda_gen2_policy_for is imported from here
   - starpilot/ui/runtime_app.py:                         the menu on the Toggles page
+  Low-Speed Close Follow (CLOSE_FOLLOW), openpilot/starpilot/longitudinal/bradley_close_follow.py:
+  - selfdrive/controls/lib/longitudinal_planner.py, __init__, the mpc.update call and the experimental candidate
+  - selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py, update: the follow time and the lead obstacle
 If a merge drops a hook, the matching setting silently stops working, so re-check them after merging.
 
 Settings live in a JSON file next to the params directory rather than as Params keys: this branch ships
@@ -56,6 +59,9 @@ MRCC_ONLY = "MrccOnly"
 # MRCC's acceleration request goes to the car unmodified, but openpilot longitudinal stays registered so the
 # comma's standstill hold / pull-away logic still runs (MoreTore mazda-frogpilot's behaviour with alpha long off)
 MRCC_SNG = "MrccStopAndGo"
+# planner: a car-length gap in slow traffic, stops that land on target, and experimental mode not holding a gap open
+# behind a moving car (openpilot/starpilot/longitudinal/bradley_close_follow.py). Read when the planner starts.
+CLOSE_FOLLOW = "BradleyCloseFollow"
 # onroad display additions (the pedal-owner bar); OFF draws exactly what StarPilot draws
 BRADLEY_DISPLAY = "BradleyDisplay"
 # Network > Advanced: the device contacts no comma.ai server (starpilot/bradley/ghost.py). Read at boot.
@@ -71,6 +77,7 @@ DEFAULTS = {
   GEN2_LONG_TUNE: True,
   MRCC_ONLY: False,
   MRCC_SNG: False,
+  CLOSE_FOLLOW: True,
   BRADLEY_DISPLAY: False,
   GHOST_MODE: True,
   STEER_COLUMN: True,

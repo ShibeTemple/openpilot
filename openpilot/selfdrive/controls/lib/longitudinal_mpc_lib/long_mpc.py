@@ -544,10 +544,13 @@ class LongitudinalMpc:
 
   def update(self, radarstate, personality=log.LongitudinalPersonality.standard,
              *, follow_seconds: float | None = None, acceleration_max: float | None = None, stop_line_m: float | None = None, faster_takeoffs: bool = False,
-             modelV2=None, extra_stopped_gap_m: float = 0.0):
+             modelV2=None, extra_stopped_gap_m: float = 0.0, close_follow=None):
     t_follow = get_T_FOLLOW(personality)
     if follow_seconds is not None and math.isfinite(follow_seconds) and 0.5 <= follow_seconds <= 3.0:
       t_follow = follow_seconds
+    landing_m = 0.0
+    if close_follow is not None:  # Bradley's menu: Low-Speed Close Follow (starpilot/longitudinal/bradley_close_follow.py)
+      t_follow, landing_m = close_follow.update(radarstate.leadOne, float(self.x0[1]), t_follow)
 
     model_leads = getattr(modelV2, "leadsV3", ()) if modelV2 is not None else ()
     velocity = getattr(getattr(modelV2, 'velocity', None), 'x', ()) if modelV2 is not None else ()
@@ -567,6 +570,9 @@ class LongitudinalMpc:
         lead_0_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_0[:, 1] / 5.0, 0.0, 1.0)
       if radarstate.leadTwo.present:
         lead_1_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_1[:, 1] / 5.0, 0.0, 1.0)
+
+    if landing_m > 0.0 and radarstate.leadOne.present:
+      lead_0_obstacle -= landing_m
 
     x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
     self.source = MPC_SOURCES[np.argmin(x_obstacles[0])]
