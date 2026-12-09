@@ -10,6 +10,8 @@ possible. Hooks into his code are single lines tagged "Bradley's menu":
   - opendbc/car/mazda/carcontroller.py, before the ACC send block: stock ACCEL_CMD in MRCC + stop-and-go mode
   - opendbc/car/mazda/carcontroller.py, before create_acc_cmd: stock HOLD/RESUME in MRCC mode
   - opendbc/car/mazda/carcontroller.py, after the MRCC + S&G hook: who has the pedals, for the onroad bar
+  - opendbc/car/mazda/carcontroller.py, __init__ and the GEN2 hold/resume block: HOLD for the whole stop and repeated
+    RESUME presses under openpilot long (holds_whole_stop)
   - starpilot/ui/onroad.py, after the large status edge:  the pedal-owner bar along the bottom edge
   Advanced FrogPilot and Claude (advanced_frogpilot_active), FrogPilot's steering pipeline:
   - selfdrive/controls/lib/latcontrol_torque.py, __init__ and top of update: FrogPilot's torque controller
@@ -224,6 +226,11 @@ def _mrcc_sng_enabled() -> bool:
   # read once per process: carcontroller calls this every frame, and a mode change restarts openpilot
   settings = load()
   return settings[MRCC_SNG] and not settings[MRCC_ONLY]
+
+
+def holds_whole_stop(cp) -> bool:
+  """Under openpilot long (Blended / openpilot, not MRCC S&G) the comma asks for HOLD for the whole stop, not 6 s."""
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and cp.openpilotLongitudinalControl and not _mrcc_sng_enabled()
 
 
 def mrcc_accel_command(cp, cs, sent_accel):

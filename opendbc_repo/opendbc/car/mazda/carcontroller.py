@@ -2,6 +2,7 @@ import math
 import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus, structs
+from opendbc.car.carlog import carlog
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_driver_steer_torque_limits
 from opendbc.car.interfaces import CarControllerBase
@@ -43,9 +44,24 @@ LEAD_CLOSING_MIN = 0.3  # m/s
 LAUNCH_MIN_ACCEL = 0.5  # m/s^2
 LAUNCH_MAX_ACCEL = 1.5  # m/s^2, cap on taking MRCC's pull-away
 LAUNCH_END_SPEED = 1.0  # m/s: rolling, openpilot's own request carries on
-LAUNCH_MAX_S = 2.0  # s: a launch that hasn't rolled by then is not forced further
+LAUNCH_MAX_S = 2.0  # s of rolling below LAUNCH_END_SPEED before openpilot's own request carries on alone
 # ACCEL_CMD counts per m/s^2
 ACCEL_CMD_SCALE = 200
+# Long stops under openpilot long. The car's own MRCC resumes by itself only within ~3 s of stopping; after that it
+# waits for RES (the comma's RESUME bit stands in for the button) or the accelerator. Reported: short stops pull away,
+# long ones chime and stay put, while MRCC S&G (the same RESUME, beside MRCC's own pull-away) goes. Three differences:
+#  - the first ACC message with RESUME carried openpilot's request from before the launch floor (~0): the floor keyed
+#    off the RESUME already sent, one message late. A press now goes out only once the floor has been in an ACC
+#    message (LAUNCH_ARM_FRAMES), so every press carries a real request;
+#  - RESUME then stayed set for as long as openpilot said go: one long press. A go that hasn't moved the car after
+#    RESUME_PRESS_S lets go for RESUME_GAP_S and presses again, for up to LAUNCH_GIVE_UP_S;
+#  - HOLD stopped after 6 s, handing the stop to the car's own stop hold. Under openpilot long it lasts the whole stop.
+# Blended / openpilot only (holds_whole_stop); MRCC S&G and MRCC are unchanged.
+RESUME_PRESS_S = 1.5
+RESUME_GAP_S = 0.25
+LAUNCH_ARM_FRAMES = 3  # 100 Hz frames of floor before RESUME: the ACC message goes out at 50 Hz
+LAUNCH_GIVE_UP_S = 10.0  # s of pressing at a standstill; then it's the driver's (gas or RES)
+LAUNCH_STUCK_LOG_S = 2.0  # one log line per go that hasn't moved the car by then, for the drive log
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -61,7 +77,13 @@ class CarController(CarControllerBase):
     self.resume_last = False  # the RESUME bit last sent (the ACC message goes out at 50 Hz)
     self.launch_frames = 0
     self.accel_smoother = AccelSmoother(DT_CTRL)
-    self.launch_spent = False  # this go already had its LAUNCH_MAX_S; wait for a new stop or a new go
+    self.rolling_frames = 0  # frames of this launch spent rolling below LAUNCH_END_SPEED
+    self.openpilot_launch = False  # openpilot has the pedals for this go (the launch floor applies)
+    self.driver_go = False  # this go at a standstill is the driver's (gas, RES, override): never delayed
+    from opendbc.car.mazda.bradley import holds_whole_stop  # Bradley's menu
+    self.hold_whole_stop = holds_whole_stop(CP)  # Bradley's menu: HOLD for the whole stop under openpilot long
+    self.go_frames = 0  # 50 Hz frames of "go" at a standstill
+    self.stuck_logged = False
     self.cancel_delay = Timer(0.07) # 70ms delay to try to avoid a race condition with stock system
     self.acc_filter = FirstOrderFilter(0.0, .1, DT_CTRL, initialized=False)
     self.long_active_last = False
@@ -76,6 +98,17 @@ class CarController(CarControllerBase):
     # seconds for a full crossfade in either direction; recomputed every cycle
     self.transition_time = TRANSITION_TIME_MIN
 
+
+  def press_waits_for_floor(self) -> bool:
+    """Bradley's menu, openpilot's go at a standstill: whether RESUME is up right now. Down until the launch floor has
+    gone out in an ACC message, then pressed for RESUME_PRESS_S, released for RESUME_GAP_S, pressed again..., and left
+    up after LAUNCH_GIVE_UP_S. Always False outside holds_whole_stop: the original one long press."""
+    if not self.hold_whole_stop or self.driver_go or not self.openpilot_launch:
+      return False
+    if self.launch_frames < LAUNCH_ARM_FRAMES or self.launch_frames >= LAUNCH_GIVE_UP_S / DT_CTRL:
+      return True
+    period = round((RESUME_PRESS_S + RESUME_GAP_S) * 50)
+    return self.go_frames % period >= round(RESUME_PRESS_S * 50)
 
   def update(self, CC, CS, now_nanos):
     _projection = self.learning_projection_observer
@@ -199,22 +232,23 @@ class CarController(CarControllerBase):
         else:
           CS.acc["ACCEL_CMD"] = op_acc
 
-        # Launch: openpilot said go at a standstill (RESUME is going out) and the car isn't rolling yet.
+        # Launch: openpilot says go at a standstill, until the car is rolling. The floor comes first; RESUME follows
+        # once it has gone out (the hold/resume block below), so the car never sees a press without a real request.
         openpilot_owns = not blended_acc or self.blend_coeff > 0
         going = CC.actuators.longControlState in (LongCtrlState.pid, LongCtrlState.starting)
-        if self.launch_frames >= LAUNCH_MAX_S / DT_CTRL:
-          self.launch_spent, self.launch_frames = True, 0
-        elif not going or not self.resume_last or CS.out.vEgo >= LAUNCH_END_SPEED:
-          self.launch_spent = False
-        if (openpilot_owns and going and not self.launch_spent and (self.resume_last or self.launch_frames > 0) and
-            CS.out.vEgo < LAUNCH_END_SPEED):
+        launching = (openpilot_owns and going and CS.out.vEgo < LAUNCH_END_SPEED and
+                     (CS.out.standstill or self.launch_frames > 0))
+        self.openpilot_launch = launching
+        if (launching and self.launch_frames < LAUNCH_GIVE_UP_S / DT_CTRL and
+            self.rolling_frames < LAUNCH_MAX_S / DT_CTRL):
           self.launch_frames += 1
+          self.rolling_frames += 0 if CS.out.standstill else 1
           floor = 2000 + LAUNCH_MIN_ACCEL * ACCEL_CMD_SCALE
           if CS.acc["ACC_ENABLED"]:
             floor = max(floor, min(stock_acc, 2000 + LAUNCH_MAX_ACCEL * ACCEL_CMD_SCALE))
           CS.acc["ACCEL_CMD"] = max(CS.acc["ACCEL_CMD"], floor)
-        else:
-          self.launch_frames = 0
+        elif not launching:
+          self.launch_frames = self.rolling_frames = 0
 
         # report the command the car actually gets, stock share included, so carOutput is what
         # longlagd learns from; the 4000 sentinel before MRCC engages is no command at all
@@ -294,15 +328,36 @@ class CarController(CarControllerBase):
             if ((CC.cruiseControl.resume and CC.actuators.longControlState != LongCtrlState.stopping) or
                 CC.cruiseControl.override or CS.out.gasPressed or
                 (CC.actuators.longControlState in (LongCtrlState.starting, LongCtrlState.pid)) or CS.acc["RESUME"]): # if we are resuming or overriding, we want to release the brake
-              self.resume_timer.reset() # reset the resume timer so its active
+              self.go_frames += 1
+              self.driver_go = bool(CC.cruiseControl.override or CS.out.gasPressed or CS.acc["RESUME"])
+              if not self.press_waits_for_floor():
+                self.resume_timer.reset() # reset the resume timer so its active
             else: # otherwise we're holding
-              hold = self.hold_timer.active() # hold for 6s. This allows the electric brake to hold the car.
+              self.go_frames = 0
+              self.driver_go = False
+              # hold for 6s. This allows the electric brake to hold the car. Bradley's menu: the whole stop
+              hold = True if (self.hold_whole_stop and CC.longActive) else self.hold_timer.active()
 
         else: # if we're moving
           self.hold_timer.reset() # reset the hold timer so its active when we stop
           self.hold_delay.reset() # reset the hold delay
+          self.go_frames = 0
 
         resume = self.resume_timer.active() # stay on for 0.5s to release the brake. This allows the car to move.
+        if self.hold_whole_stop and CS.out.standstill and self.go_frames > 0 and self.press_waits_for_floor():
+          resume = False  # Bradley's menu: between presses, or the floor isn't out yet
+        if self.go_frames >= LAUNCH_STUCK_LOG_S * 50 and not self.stuck_logged:
+          self.stuck_logged = True
+          try:  # the drive log only: never let it reach the ACC message
+            stock = getattr(getattr(CS, "cp", None), "vl", {}).get("ACC", {})
+            carlog.warning("mazda gen2: go at a standstill hasn't moved the car: state=%s accel_cmd=%s stock_accel_cmd=%s "
+                           "acc_enabled=%s stock_hold=%s stock_resume=%s resume=%s hold_whole_stop=%s long_active=%s",
+                           CC.actuators.longControlState, CS.acc["ACCEL_CMD"], stock.get("ACCEL_CMD"), CS.acc["ACC_ENABLED"],
+                           stock.get("HOLD"), stock.get("RESUME"), resume, self.hold_whole_stop, CC.longActive)
+          except Exception:
+            pass
+        elif self.go_frames == 0:
+          self.stuck_logged = False
         self.resume_last = resume
         if not self.CP.openpilotLongitudinalControl:  # Bradley's menu: MRCC-only passes stock HOLD/RESUME through
           hold, resume = bool(CS.acc["HOLD"]), bool(CS.acc["RESUME"])  # Bradley's menu
