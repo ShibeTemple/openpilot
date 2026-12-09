@@ -188,3 +188,47 @@ def test_a_stuck_go_is_logged_once(caplog):
     carlog.propagate = False
   stuck = {id(r) for r in caplog.records if "hasn't moved the car" in r.getMessage()}  # pytest may list a record twice
   assert len(stuck) == 1
+
+
+# ---- Blended stop & go as mazda-frogpilot's Blended does it (Bradley's menu, BLENDED_FROGPILOT_STOP) ---------------
+# Reported 2026-12-09: Blended chimed at a long stop and stayed put while mazda-frogpilot pulls away.
+
+def frogpilot_held(seconds, stock):
+  d = Drive()
+  d.cc.blended_acc = True
+  d.cc.frogpilot_stop = True
+  d.cc.hold_whole_stop = False
+  for _ in range(int(seconds / DT_CTRL)):
+    d.step(0., LongCtrlState.stopping, -0.5, stock=stock)
+  return d
+
+
+def test_frogpilot_stop_holds_6_s_then_lets_the_car_hold(sent_bits):
+  frogpilot_held(20., STOCK_HOLD)
+  assert any(hold for hold, _, _ in sent_bits[:300]) and not any(hold for hold, _, _ in sent_bits[-500:])
+
+
+def test_frogpilot_stop_sends_mrccs_standstill_request_unless_openpilot_brakes_harder(sent_bits):
+  frogpilot_held(10., STOCK_HOLD)  # MRCC holds harder (-1.0) than openpilot's stop (-0.5)
+  assert accel(sent_bits[-1][2]) == pytest.approx(-1.0, abs=0.01)
+  sent_bits.clear()
+  frogpilot_held(10., op(0.4))  # a red light MRCC never stopped for: MRCC would go, openpilot keeps holding
+  assert accel(sent_bits[-1][2]) == pytest.approx(-0.5, abs=0.01)
+
+
+def test_frogpilot_go_holds_resume_and_uses_mrccs_pull_away(sent_bits):
+  d = frogpilot_held(20., STOCK_HOLD)
+  sent_bits.clear()
+  for _ in range(int(4. / DT_CTRL)):
+    d.step(0., LongCtrlState.pid, 0.1, stock=op(0.9))
+  assert all(resume for _, resume, _ in sent_bits[1:])  # held, no timed presses
+  assert not any(hold for hold, _, _ in sent_bits)
+  assert accel(sent_bits[-1][2]) == pytest.approx(0.9, abs=0.01)
+
+
+def test_frogpilot_go_without_mrcc_wanting_to_go_keeps_the_launch_floor(sent_bits):
+  d = frogpilot_held(20., STOCK_HOLD)
+  sent_bits.clear()
+  for _ in range(int(2. / DT_CTRL)):
+    d.step(0., LongCtrlState.pid, 0.1, stock=STOCK_HOLD)
+  assert min(accel(c) for _, _, c in sent_bits[3:]) >= LAUNCH_MIN_ACCEL - 1e-6

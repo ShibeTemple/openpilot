@@ -73,6 +73,9 @@ CLOSE_FOLLOW = "BradleyCloseFollow"
 # openpilot's driving personality follows the car's distance bars (openpilot/starpilot/bradley/follow_distance.py).
 # Read live by card.
 FOLLOW_FROM_CAR = "BradleyFollowFromCar"
+# Blended: MRCC owns the standstill the way mazda-frogpilot's Blended does (its ACCEL_CMD at the stop and the pull-away,
+# HOLD for the first 6 s, RESUME held for as long as the go lasts). Read when card starts.
+BLENDED_FROGPILOT_STOP = "BradleyBlendedFrogpilotStop"
 # 4 bars on the distance stalk demands experimental mode and blends straight to openpilot long (27jwong's behaviour).
 # OFF: 4 bars is just the farthest gap. Read when card starts.
 STALK_EXPERIMENTAL = "BradleyStalkExperimental"
@@ -99,6 +102,7 @@ DEFAULTS = {
   MRCC_SNG: False,
   CLOSE_FOLLOW: False,
   STALK_EXPERIMENTAL: False,
+  BLENDED_FROGPILOT_STOP: True,
   FOLLOW_FROM_CAR: True,
   STOCK_CRUISE_GESTURE: True,
   BRADLEY_DISPLAY: False,
@@ -334,6 +338,15 @@ def read_long_owner():
 # is on; either way it follows at relaxed.
 DISTANCE_PERSONALITY = {4: 0, 3: 1, 2: 2, 1: 2}  # log.LongitudinalPersonality: aggressive 0, standard 1, relaxed 2
 DISTANCE_BARS = {4: 1, 3: 2, 2: 3, 1: 4}
+
+
+@cache
+def blended_frogpilot_stop_enabled() -> bool:
+  """Blended mode's standstill as mazda-frogpilot does it. Read once per process (a change restarts openpilot)."""
+  try:
+    return bool(load()[BLENDED_FROGPILOT_STOP])
+  except Exception:
+    return False
 
 
 @cache

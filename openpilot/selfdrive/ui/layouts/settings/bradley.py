@@ -57,6 +57,15 @@ TOGGLES = (
    "<li><b>Experimental mode:</b> behind a moving car under 28 mph, the model's slower pace no longer holds a big gap " +
    "open. The model still handles stops, lights and any braking it asks for.</li></ul>" +
    "Applies whenever openpilot controls speed (Blended or openpilot mode). No effect in MRCC or MRCC S&G mode."),
+  (bradley.BLENDED_FROGPILOT_STOP,
+   "Blended Stop & Go: mazda-frogpilot",
+   "How Blended mode handles a stop and the pull-away. <b>ON</b> = as mazda-frogpilot's Blended does it:" +
+   "<ul><li><b>At the stop:</b> MRCC's own brake request (openpilot's if it is braking harder, e.g. a red light)</li>" +
+   "<li><b>Brake hold:</b> the first 6 s, then the car's own hold</li>" +
+   "<li><b>Going:</b> Resume held for as long as openpilot says go, and MRCC's own pull-away whenever MRCC " +
+   "wants to go</li></ul>" +
+   "<b>OFF</b> = openpilot's command at the stop, the brake hold for the whole stop and repeated Resume presses " +
+   "(what openpilot mode always uses)."),
   (bradley.STALK_EXPERIMENTAL,
    "4 Bars = Experimental",
    "27jwong's stalk shortcut. <b>ON:</b> setting the distance to 4 bars turns on experimental mode and, in Blended " +

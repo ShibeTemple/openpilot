@@ -95,6 +95,15 @@ class CarController(CarControllerBase):
     self.long_active_last = False
     # the toggle restarts openpilot, so it is read once here
     self.blended_acc = CP.openpilotLongitudinalControl and Params().get_bool("BlendedACC")
+    # Bradley's menu: Blended stops and pull-aways as mazda-frogpilot's Blended does them (BLENDED_FROGPILOT_STOP).
+    # 2026-12-09: Blended chimed at a long stop and stayed put, with the comma and the car both asking to go, while
+    # mazda-frogpilot pulls away. Its Blended sends MRCC's own ACCEL_CMD at a standstill, HOLD for the first 6 s
+    # only, and RESUME for as long as the go lasts; this tree sent openpilot's command, HOLD for the whole stop, and
+    # RESUME in timed presses.
+    from opendbc.car.mazda.bradley import blended_frogpilot_stop_enabled  # Bradley's menu
+    self.frogpilot_stop = bool(self.blended_acc and blended_frogpilot_stop_enabled())  # Bradley's menu
+    if self.frogpilot_stop:  # Bradley's menu
+      self.hold_whole_stop = False  # Bradley's menu
     self.lead_d_filter = FirstOrderFilter(0.0, .075, DT_CTRL, initialized=False)
     self.lead_v_filter = FirstOrderFilter(0.0, .075, DT_CTRL, initialized=False)
     self.lead_distance = 0.0
@@ -261,8 +270,15 @@ class CarController(CarControllerBase):
           if CS.acc["ACC_ENABLED"]:
             floor = max(floor, min(stock_acc, 2000 + LAUNCH_MAX_ACCEL * ACCEL_CMD_SCALE))
           CS.acc["ACCEL_CMD"] = max(CS.acc["ACCEL_CMD"], floor)
+          if self.frogpilot_stop and CS.acc["ACC_ENABLED"] and stock_acc > 2000:  # Bradley's menu
+            CS.acc["ACCEL_CMD"] = stock_acc  # MRCC wants to go: its own pull-away, as mazda-frogpilot sends it
         elif not launching:
           self.launch_frames = self.rolling_frames = 0
+        if (self.frogpilot_stop and not launching and CS.out.standstill and CS.acc["ACC_ENABLED"] and  # Bradley's menu
+            CC.actuators.longControlState == LongCtrlState.stopping):
+          # holding at a stop: MRCC's own standstill request, unless openpilot is braking harder (a red light MRCC
+          # never stopped for, where MRCC itself would want to go)
+          CS.acc["ACCEL_CMD"] = min(CS.acc["ACCEL_CMD"], stock_acc)
 
         # report the command the car actually gets, stock share included, so carOutput is what
         # longlagd learns from; the 4000 sentinel before MRCC engages is no command at all
