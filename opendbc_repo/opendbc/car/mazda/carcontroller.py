@@ -139,9 +139,9 @@ class CarController(CarControllerBase):
       ended = not stopped and self.stop_log_frames >= 150
       if due or ended:
         stock = getattr(getattr(CS, "cp", None), "vl", {}).get("ACC", {})
-        carlog.warning("mazda gen2 standstill %s: stopped_s=%.1f state=%s accel=%.2f resume_req=%s go_frames=%d "
-                       "launch_frames=%d blend=%.2f crawl=%s sent: accel_cmd=%s hold=%s resume=%s acc_enabled=%s | "
-                       "radar: accel_cmd=%s hold=%s resume=%s acc_enabled=%s | gas=%s brake=%s v=%.2f long_active=%s",
+        carlog.warning(" ".join(("mazda gen2 standstill %s: stopped_s=%.1f state=%s accel=%.2f resume_req=%s go_frames=%d",
+                                 "launch_frames=%d blend=%.2f crawl=%s sent: accel_cmd=%s hold=%s resume=%s acc_enabled=%s |",
+                                 "radar: accel_cmd=%s hold=%s resume=%s acc_enabled=%s | gas=%s brake=%s v=%.2f long_active=%s")),
                        "ended" if ended else "holding", self.stop_log_frames / 50, CC.actuators.longControlState,
                        CC.actuators.accel, CC.cruiseControl.resume, self.go_frames, self.launch_frames,
                        self.blend_coeff, getattr(CS, "op_crawl", None), CS.acc.get("ACCEL_CMD"), hold, resume,
