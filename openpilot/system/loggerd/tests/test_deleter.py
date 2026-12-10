@@ -55,6 +55,19 @@ class TestDeleter(UploaderTestCase):
       for i in range(5)
     ])
 
+  def test_synced_segments_are_deleted_first(self):
+    # Bradley Connect: what the server already has goes before what hasn't synced, whatever its age
+    old = self.make_file_with_data(self.seg_format.format(0), self.f_type)
+    synced = self.make_file_with_data(self.seg_format2.format(0), self.f_type)
+    os.setxattr(synced.parent, deleter.SYNCED_ATTR_NAME, deleter.SYNCED_ATTR_VALUE)
+    self.assertDeleteOrder([synced, old])
+
+  def test_preserved_outlasts_synced(self):
+    preserved = self.make_file_with_data(self.seg_format.format(0), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE)
+    os.setxattr(preserved.parent, deleter.SYNCED_ATTR_NAME, deleter.SYNCED_ATTR_VALUE)
+    unsynced = self.make_file_with_data(self.seg_format2.format(0), self.f_type)
+    self.assertDeleteOrder([unsynced, preserved])
+
   def test_delete_last(self):
     preserved = self.make_file_with_data(self.seg_format.format(0), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE)
     self.assertDeleteOrder([

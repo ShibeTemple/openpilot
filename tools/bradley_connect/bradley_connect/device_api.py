@@ -2,7 +2,8 @@
 
   POST /api/device/pair                 {code, serial, ...}           -> {device_id, token, server_name}
   POST /api/device/hello                device status, learned values -> {ok, server_time}
-  POST /api/device/inventory            {segments, sidecars}          -> {upload: [[segment, file], ...], sidecars: [...]}
+  POST /api/device/inventory            {segments, sidecars}          -> {upload: [[segment, file], ...], sidecars: [...],
+                                                                         synced: [segment, ...]}
   PUT  /api/device/upload/<seg>/<file>  the file, streamed to disk
   PUT  /api/device/sidecar/<route>      the drive's steering-watch JSON
   POST /api/device/tls                  {device_id, nonce}            -> {fingerprint, proof}  (HTTPS listener only)
@@ -234,19 +235,29 @@ def plan(device, body: dict, rlog_policy: str) -> dict:
     seen[parts[0]][parts[1]] = {str(k): int(v) for k, v in files.items() if k in UPLOADABLE and isinstance(v, int) and v >= 0}
 
   routes: dict[str, dict] = {}
+  hidden: set[str] = set()
   with db.transaction():
     for route, segs in seen.items():
       route_id = _route_id(device["id"], route, now)
       have = {r["idx"]: db.loads(r["have"], {}) for r in db.q("SELECT idx, have FROM segments WHERE route_id=?", route_id)}
       for idx, files in segs.items():
         db.run("INSERT INTO segments(route_id, idx, on_device, have) VALUES(?,?,?,?) " +
-               "ON CONFLICT(route_id, idx) DO UPDATE SET on_device=excluded.on_device", route_id, idx, db.dumps(files), "{}")
+               "ON CONFLICT(route_id, idx) DO UPDATE SET on_device=excluded.on_device, gone=NULL", route_id, idx, db.dumps(files), "{}")
       count = max(max(segs) + 1, db.one("SELECT COALESCE(MAX(idx), -1) + 1 AS n FROM segments WHERE route_id=?", route_id)["n"])
       db.run("UPDATE routes SET segments=MAX(segments, ?) WHERE id=?", count, route_id)
       info = db.one("SELECT want_hd, want_rlog, hidden FROM routes WHERE id=?", route_id)
       if info["hidden"]:
-        continue  # deleted in the web app: never asked for again
+        hidden.update(f"{route}--{idx}" for idx in segs)  # deleted in the web app: never asked for again
+        continue
       routes[route] = {"id": route_id, "segs": segs, "have": have, "want_hd": info["want_hd"], "want_rlog": info["want_rlog"]}
+    if seen:
+      # Segments this device listed before and doesn't now were deleted on the comma. Whatever arrived stays; what
+      # didn't is a missed sync. An empty inventory (an unreadable log folder) proves nothing, so it marks nothing.
+      listed = {(route, idx) for route, segs in seen.items() for idx in segs}
+      for row in db.q("SELECT r.name, s.route_id, s.idx FROM segments s JOIN routes r ON r.id = s.route_id " +
+                      "WHERE r.device_id=? AND s.on_device IS NOT NULL AND s.gone IS NULL", device["id"]):
+        if (row["name"], row["idx"]) not in listed:
+          db.run("UPDATE segments SET gone=? WHERE route_id=? AND idx=?", now, row["route_id"], row["idx"])
 
   def missing(route: dict, idx: int, names) -> str | None:
     on_device, have = route["segs"][idx], route["have"].get(idx, {})
@@ -259,6 +270,10 @@ def plan(device, body: dict, rlog_policy: str) -> dict:
   tiers = [lambda r: QLOGS, lambda r: ("qcamera.ts",),
            lambda r: RLOGS if rlog_policy == "all" or (rlog_policy == "requested" and r["want_rlog"]) else (),
            lambda r: ("fcamera.hevc",) if r["want_hd"] else ()]
+  # Segments the server has everything it would ask for (or never will ask for: drives deleted in the web app). The
+  # device deletes these first when it runs low on space, so what hasn't synced yet lasts longest.
+  synced = sorted(hidden) + [f"{route}--{idx}" for route in order for idx in sorted(routes[route]["segs"])
+                             if all(missing(routes[route], idx, tier(routes[route])) is None for tier in tiers)]
   upload: list[list[str]] = []
   for tier in tiers:
     for route in order:
@@ -287,7 +302,7 @@ def plan(device, body: dict, rlog_policy: str) -> dict:
   sync = {"t": now, "segments": len(segments), "queued": len(upload),
           "bytes_queued": sum(routes[s.rsplit("--", 1)[0]]["segs"][int(s.rsplit("--", 1)[1])].get(n, 0) for s, n in upload)}
   db.run("UPDATE devices SET sync=? WHERE id=?", db.dumps(sync), device["id"])
-  return {"upload": upload, "sidecars": wanted}
+  return {"upload": upload, "sidecars": wanted, "synced": synced}
 
 
 def _paths() -> Paths:

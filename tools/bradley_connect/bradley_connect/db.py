@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS routes (
 CREATE INDEX IF NOT EXISTS routes_start ON routes(start_wall);
 CREATE TABLE IF NOT EXISTS segments (
   route_id INTEGER NOT NULL, idx INTEGER NOT NULL, on_device TEXT, have TEXT, parsed REAL,
-  wall REAL, t0 INTEGER, duration REAL, PRIMARY KEY(route_id, idx));
+  wall REAL, t0 INTEGER, duration REAL, gone REAL, PRIMARY KEY(route_id, idx));
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, run_after REAL, created REAL,
   state TEXT DEFAULT 'queued', error TEXT, tries INTEGER DEFAULT 0);
@@ -44,6 +44,15 @@ def configure(path: str) -> None:
   _local.__dict__.clear()
   with connect() as c:
     c.executescript(SCHEMA)
+    for table, column, kind in MIGRATIONS:  # CREATE TABLE IF NOT EXISTS never adds a column to an existing table
+      if column not in {row["name"] for row in c.execute(f"PRAGMA table_info({table})")}:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
+
+# Columns added after a release, for databases made before them.
+#   segments.gone: when the device's inventory stopped listing the segment (deleted on the comma). on_device keeps the
+#   last listing, so the files that never arrived can still be named ("missed sync").
+MIGRATIONS = (("segments", "gone", "REAL"),)
 
 
 def connect() -> sqlite3.Connection:

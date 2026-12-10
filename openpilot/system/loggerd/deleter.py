@@ -11,6 +11,9 @@ from openpilot.system.loggerd.config import get_available_bytes, get_available_p
 from openpilot.system.loggerd.uploader import get_directory_sort
 from openpilot.system.loggerd.storage_roots import DIR_FLAGS, RecordingRoot, legacy_segment, open_recording_root, recording_roots, root_current
 from openpilot.system.loggerd.xattr_cache import getxattr_fd
+# Bradley Connect: segments the user's server already has in full go first when space runs out, so segments that
+# haven't synced last longest. Nothing is deleted any earlier because of it.
+from openpilot.system.loggerd.synced_attr import SYNCED_ATTR_NAME, SYNCED_ATTR_VALUE
 
 MIN_BYTES = 5 * 1024 * 1024 * 1024
 MIN_PERCENT = 10
@@ -20,6 +23,7 @@ DELETE_LAST = ['boot', 'crash']
 PRESERVE_ATTR_NAME = 'user.preserve'
 PRESERVE_ATTR_VALUE = b'1'
 PRESERVE_COUNT = 5
+
 
 
 @dataclass(frozen=True)
@@ -108,7 +112,7 @@ def _directories_by_age(roots: tuple[RecordingRoot, ...]) -> list[_Directory]:
                                              get_directory_sort(item.name), item.root.path))
 
 
-def _candidate_marked(candidate):
+def _candidate_marked(candidate, attr_name=PRESERVE_ATTR_NAME, attr_value=PRESERVE_ATTR_VALUE):
   root_fd = fd = -1
   try:
     root_fd = open_recording_root(candidate.root.path)
@@ -118,7 +122,7 @@ def _candidate_marked(candidate):
     info = os.fstat(fd)
     if (info.st_dev, info.st_ino) != (candidate.device, candidate.inode):
       raise FileNotFoundError('Recording segment changed')
-    return getxattr_fd(fd, PRESERVE_ATTR_NAME) == PRESERVE_ATTR_VALUE
+    return getxattr_fd(fd, attr_name) == attr_value
   finally:
     if fd >= 0:
       os.close(fd)
@@ -223,8 +227,17 @@ def deleter_step() -> tuple[bool, str | None]:
   dirs = _directories_by_age(recording_roots())
   preserved_dirs, unreadable_dirs = _preserved_directories(dirs)
 
-  # remove the earliest directory we can
-  for candidate in sorted(dirs, key=lambda item: (item.name in DELETE_LAST, item.key in preserved_dirs)):
+  synced_dirs = set()
+  for candidate in dirs:
+    try:
+      if _candidate_marked(candidate, SYNCED_ATTR_NAME, SYNCED_ATTR_VALUE):
+        synced_dirs.add(candidate.key)
+    except OSError:
+      pass  # unknown: treated as not synced
+
+  # remove the earliest directory we can, synced to Bradley Connect first
+  for candidate in sorted(dirs, key=lambda item: (item.name in DELETE_LAST, item.key in preserved_dirs,
+                                                  item.key not in synced_dirs)):
     root, delete_dir = candidate.root, candidate.name
     if candidate.key in unreadable_dirs:
       continue

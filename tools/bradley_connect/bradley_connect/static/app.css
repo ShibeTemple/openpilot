@@ -463,6 +463,11 @@ main { max-width: 1440px; margin: 0 auto; padding: 28px max(24px, env(safe-area-
 .segmap i.full { background: var(--engaged); }
 .segmap i.part { background: var(--warn); }
 .segmap i.dev { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.segmap i.missed { background: var(--danger); opacity: .75; }
+.segmap i.lost { box-shadow: inset 0 -4px 0 var(--danger); }
+.missed-text { color: var(--danger); }
+.badge.state .missed { display: inline-flex; align-items: center; gap: 5px; color: #ffb4b4; }
+.badge.state .missed svg { width: 14px; height: 14px; }
 .segmap i.hd::after { content: ""; position: absolute; right: 2px; top: 2px; width: 5px; height: 5px; border-radius: 50%; background: #fff; }
 .filegrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
 .filegrid div { display: flex; justify-content: space-between; font-size: 13px; padding: 8px 10px; background: var(--surface-2); border-radius: 9px; }
