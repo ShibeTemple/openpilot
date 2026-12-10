@@ -34,7 +34,7 @@ from functools import lru_cache
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.radard import get_RadarState_from_vision
 from openpilot.starpilot.conditional_mode.stop import STOP_MODEL_RELEASE_MARGIN_M
-from openpilot.starpilot.conditional_mode.stop_release import (LEAD_MIN_GAP_M, LEAD_PASS_MARGIN_M, MODEL_SPEED_FLOOR_MPS,
+from openpilot.starpilot.conditional_mode.stop_release import (LEAD_MIN_GAP_M, LEAD_PASS_MARGIN_M, MODEL_GO_ACCEL, MODEL_SPEED_FLOOR_MPS,
                                                                 StoppedLeadRelease)
 from openpilot.starpilot.longitudinal.tests import test_cem_green_release as green
 from openpilot.starpilot.tests.test_ford_recorded_departure import _motion_payloads, _samples
@@ -129,7 +129,7 @@ def _lead_following_path(sm, extent):
   model.position.x = [x * extent / max(distances) for x in distances]
 
 
-def _release_ticks(extent_from_lead, commit_distance_m=3., lead_gap_m=None, near_speed=None):
+def _release_ticks(extent_from_lead, commit_distance_m=3., lead_gap_m=None, near_speed=None, model_accel=None):
   cp = CarParams(openpilotLongitudinalControl=True, carFingerprint='MAZDA_CX30')
   owner = StoppedLeadRelease()
   detector = SimpleNamespace(committed=True, standstill_committed=True, standstill_reason='light', commit_distance_m=commit_distance_m)
@@ -149,6 +149,8 @@ def _release_ticks(extent_from_lead, commit_distance_m=3., lead_gap_m=None, near
     if near_speed is not None:
       # the model's speed ~0.16 s out, where its standstill jitter peaks
       sm['modelV2'].velocity.x[4] = near_speed
+    if model_accel is not None:
+      sm['modelV2'].action.desiredAcceleration = model_accel(tick)
     results.append(owner.sample(sm, cp, planner, detector, now_ns=now, drive_id=green.MONO-1_000_000_000))
   return results
 
@@ -182,6 +184,18 @@ def test_standstill_model_speed_jitter_does_not_restart_the_dwell():
   # frames; upstream's -0.05 bound restarted the dwell three times in 0.8 s with the lead leaving.
   results = _release_ticks(lambda lead_m: 45., near_speed=-.09)
   assert not any(results[:10]) and all(results[10:])
+
+
+def test_gentle_model_takeoff_behind_departing_lead_releases():
+  # CX-30 drive 0000003a: 70 s stopped behind a lead. When it left, the model ramped 0.09 -> 0.30 m/s²
+  # over 1.3 s, touching the old 0.3 floor once, so the hold outlasted the lead until the driver pressed
+  # the gas. Any model go above the planner's 0.1 threshold now starts the dwell.
+  results = _release_ticks(lambda lead_m: 48., model_accel=lambda tick: .11 + .01 * tick)
+  assert not any(results[:10]) and all(results[10:])
+
+
+def test_model_accel_below_planner_go_never_releases():
+  assert not any(_release_ticks(lambda lead_m: 48., model_accel=lambda tick: MODEL_GO_ACCEL - .01))
 
 
 def test_model_planning_to_reverse_never_releases():

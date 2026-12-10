@@ -25,6 +25,13 @@ LEAD_MIN_GAP_M = 1.0
 # standstill frames and one such frame restarts the dwell (three times in 0.8 s on 2026-11-13).
 # The plan from 2 s on must still be >= 0.3 m/s and rising, which is what rules out a reversing plan.
 MODEL_SPEED_FLOOR_MPS = -0.2
+# Least model acceleration that counts as the model wanting to go: the planner's own go threshold
+# (should_stop() is a < 0.1). The CX-30 model ramps gently behind a departing lead: 0.09 -> 0.30 m/s²
+# over 1.3 s in drive 0000003a (1217.5-1218.8 s), touching 0.30 once. The old 0.3 floor
+# therefore never held for the dwell, and the hold outlasted the lead until the driver pressed the
+# gas. The model's own go (shouldStop False), the planner's go (output > .1, not stopping) and the
+# corroborated departing lead still all have to agree.
+MODEL_GO_ACCEL = 0.1
 
 
 def _supported(cp):
@@ -75,7 +82,7 @@ class StoppedLeadRelease:
           planner.mpc.solution_status != 0 or type(planner.output_should_stop) is not bool or
           not math.isfinite(planner.output_a_target) or
           planner.force_stop_plan.forcing or planner.force_stop_plan.should_stop or
-          model.action.shouldStop or not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration < .3):
+          model.action.shouldStop or not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration < MODEL_GO_ACCEL):
         self.reset()
         return False
       velocities, times = tuple(model.velocity.x), tuple(ModelConstants.T_IDXS)
