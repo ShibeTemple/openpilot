@@ -159,7 +159,8 @@ export async function render(main, params, shell, query) {
       const waiting = d.processing || (f.qcamera_on_device > f.qcamera);
       thumb.classList.toggle('shimmer', !!waiting);
       thumb.append(h('div', { class: 'placeholder' }, h('div', null, icon(waiting ? 'video' : 'videoOff'),
-        waiting ? 'Video on its way' : 'No video for this drive')));
+        waiting ? 'Video on its way' : f.qcamera_missed ? 'Video missed: deleted on the comma before it synced'
+          : 'No video for this drive')));
     }
     if (d.sprite && d.sprite.frames > 1) {
       const scrub = h('div', { class: 'scrub' });
@@ -225,7 +226,13 @@ export async function render(main, params, shell, query) {
 
   function cardState(d) {
     const f = d.files || {};
-    if (f.segments && f.qlog < f.segments) return h('span', null, `Uploading ${f.qlog}/${f.segments}`);
+    // Missed sync: the comma deleted segments before they reached the server. What did arrive stays.
+    const stillComing = (f.qlog_on_device || 0) > (f.qlog || 0) || (f.qcamera_on_device || 0) > (f.qcamera || 0);
+    if (f.segments && f.qlog < f.segments && (stillComing || !f.missed)) return h('span', null, `Uploading ${f.qlog}/${f.segments}`);
+    if (f.missed && !stillComing) {
+      return h('span', { class: 'missed', title: `${f.missed} of ${f.segments} segments were deleted on the comma before they synced` },
+        icon('alert'), 'Missed sync');
+    }
     if (d.processing) return h('span', null, 'Processing…');
     if (d.want_hd && !d.hd) return h('span', null, 'HD requested');
     return null;

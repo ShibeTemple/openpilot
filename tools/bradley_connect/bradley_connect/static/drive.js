@@ -872,14 +872,17 @@ function page(main, drive, tl, shell, query) {
       const hasQ = ['qlog.zst', 'qlog.bz2', 'qlog'].some((n) => n in have);
       const hasCam = 'qcamera.ts' in have;
       const hasR = ['rlog.zst', 'rlog.bz2', 'rlog'].some((n) => n in have);
-      const cls = hasQ && hasCam ? 'full' : hasQ || hasCam || hasR ? 'part' : Object.keys(dev).length ? 'dev' : '';
+      const missed = s.missed || [];
+      const cls = hasQ && hasCam ? 'full' : hasQ || hasCam || hasR ? 'part' : Object.keys(dev).length ? 'dev' : missed.length ? 'missed' : '';
       const names = Object.keys(have);
       const waiting = Object.keys(dev).filter((n) => !(n in have));
-      const title = `Segment ${s.idx}: ${names.length ? names.join(', ') : 'nothing yet'}${waiting.length ? `; on the comma: ${waiting.join(', ')}` : ''}`;
-      return h('i', { class: [cls, 'fcamera.hevc' in have && 'hd'], title, role: 'listitem', 'aria-label': title });
+      const title = `Segment ${s.idx}: ${names.length ? names.join(', ') : 'nothing'}${waiting.length ? `; on the comma: ${waiting.join(', ')}` : ''}` +
+        `${missed.length ? `; deleted on the comma before it synced: ${missed.join(', ')}` : ''}`;
+      return h('i', { class: [cls, missed.length && cls !== 'missed' && 'lost', 'fcamera.hevc' in have && 'hd'], title, role: 'listitem', 'aria-label': title });
     }));
-    const cell = (k, n, total, onDev) => h('div', null, h('span', { class: 'muted' }, k),
-      h('b', { class: 'num' }, `${n}/${total}`, onDev > n ? h('span', { class: 'faint' }, ` (+${onDev - n} on comma)`) : null));
+    const cell = (k, n, total, onDev, missed) => h('div', null, h('span', { class: 'muted' }, k),
+      h('b', { class: 'num' }, `${n}/${total}`, onDev > n ? h('span', { class: 'faint' }, ` (+${onDev - n} on comma)`) : null,
+        missed ? h('span', { class: 'missed-text' }, ` (${missed} missed)`) : null));
     const total = f.segments || segFiles.length;
     const actions = h('div', { class: 'row-btns' });
     const rlogMissing = (f.rlog_on_device || 0) > (f.rlog || 0);
@@ -902,10 +905,14 @@ function page(main, drive, tl, shell, query) {
     h('div', { class: 'panel-body' }, map,
       h('div', { class: 'timeline-legend' }, h('span', null, h('i', { style: { background: 'var(--engaged)' } }), 'Logs and video'),
         h('span', null, h('i', { style: { background: 'var(--warn)' } }), 'Part'),
-        h('span', null, h('i', { style: { boxShadow: 'inset 0 0 0 1.5px var(--text-3)' } }), 'Still on the comma')),
-      h('div', { class: 'filegrid' }, cell('Logs', f.qlog || 0, total, f.qlog_on_device || 0),
-        cell('Full logs', f.rlog || 0, total, f.rlog_on_device || 0), cell('Video', f.qcamera || 0, total, f.qcamera_on_device || 0),
+        h('span', null, h('i', { style: { boxShadow: 'inset 0 0 0 1.5px var(--text-3)' } }), 'Still on the comma'),
+        f.missed ? h('span', null, h('i', { style: { background: 'var(--danger)' } }), 'Missed') : null),
+      h('div', { class: 'filegrid' }, cell('Logs', f.qlog || 0, total, f.qlog_on_device || 0, f.qlog_missed),
+        cell('Full logs', f.rlog || 0, total, f.rlog_on_device || 0, f.rlog_missed), cell('Video', f.qcamera || 0, total, f.qcamera_on_device || 0, f.qcamera_missed),
         cell('HD video', f.fcamera || 0, total, f.fcamera_on_device || 0)),
+      f.missed ? h('p', { class: 'missed-text', style: { fontSize: '13px', margin: '10px 0 0' } },
+        `Missed sync: ${f.missed} segment${f.missed === 1 ? ' was' : 's were'} deleted on the comma before ${f.missed === 1 ? 'it' : 'they'} synced. ` +
+        'Everything that did arrive is kept.') : null,
       actions, raw));
   }
 
@@ -1162,6 +1169,7 @@ function videoMissing(d) {
   const f = d.files || {};
   if (f.qcamera_on_device > (f.qcamera || 0)) return 'The road video is still on the comma. It uploads at the next sync on Wi-Fi.';
   if (f.qcamera) return 'The video is being put together. It shows up here in a minute or two.';
+  if (f.qcamera_missed) return 'Missed sync: the comma deleted this road video before it reached the server.';
   return 'No road video for this drive.';
 }
 

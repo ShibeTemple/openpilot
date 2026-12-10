@@ -7,7 +7,8 @@ when the car starts):
   2. inventory: every finished segment and its files, and each drive's steering-watch file
   3. uploads what the server asks for, in its order (qlogs, then qcamera, then rlogs, newest drives first; full video
      only for drives you asked for in the web app), re-checking the network between files
-The server keeps track of what it has, so nothing is marked on the device and an interrupted file is simply resent.
+The server keeps track of what it has, so an interrupted file is simply resent. The one thing marked on the device is
+which segments the server has in full (an xattr the deleter reads: those are deleted first when space runs low).
 """
 import hashlib
 import hmac
@@ -363,6 +364,32 @@ def inventory(root: str | None = None) -> dict:
   return {"segments": segments, "sidecars": sidecars}
 
 
+def mark_synced(names, root: str | None = None) -> int:
+  """Tag the segments the server says it has everything for, so the deleter removes them before unsynced ones
+  (system/loggerd/deleter.py). Only ever set, never cleared: the server's copy doesn't go away. Returns how many
+  were newly tagged."""
+  from openpilot.system.loggerd.synced_attr import SYNCED_ATTR_NAME, SYNCED_ATTR_VALUE
+  root = root or log_root()
+  tagged = 0
+  for name in names if isinstance(names, list) else []:
+    name = str(name)
+    if "--" not in name or "/" in name or name.startswith("."):
+      continue
+    path = os.path.join(root, name)
+    try:
+      if os.getxattr(path, SYNCED_ATTR_NAME, follow_symlinks=False) == SYNCED_ATTR_VALUE:
+        continue
+    except OSError:
+      pass  # not tagged yet (or no such segment: the set below fails too)
+    try:
+      if os.path.isdir(path) and not os.path.islink(path):
+        os.setxattr(path, SYNCED_ATTR_NAME, SYNCED_ATTR_VALUE, follow_symlinks=False)
+        tagged += 1
+    except OSError:
+      pass  # deleted meanwhile, or a filesystem without user xattrs: the deleter keeps its usual order
+  return tagged
+
+
 def hello_payload() -> dict:
   from opendbc.car.mazda import bradley
   from openpilot.starpilot.bradley import ghost
@@ -410,6 +437,7 @@ def sync(client: Client, sm, status: dict) -> int:
                        headers={"Content-Type": "application/json"}).raise_for_status()
     except FileNotFoundError:
       pass
+  mark_synced(plan.get("synced", []))
   uploads = [(str(s), str(f)) for s, f in plan.get("upload", []) if f in UPLOADABLE and "/" not in s and ".." not in s]
   sizes = {(s["name"], f): n for s in have["segments"] for f, n in s["files"].items()}
   left = sum(sizes.get(item, 0) for item in uploads)
