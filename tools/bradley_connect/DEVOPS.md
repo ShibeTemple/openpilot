@@ -77,7 +77,7 @@ At run time the container needs no internet access.
 ```sh
 git clone --depth 1 --branch mazda-starpilot --filter=blob:none --sparse https://github.com/ShibeTemple/openpilot.git bc-src
 cd bc-src && git sparse-checkout set tools/bradley_connect
-docker build -t bradley-connect:1.2.0 tools/bradley_connect
+docker build -t bradley-connect:1.2.1 tools/bradley_connect
 ```
 
 ## 3. The certificate
@@ -116,7 +116,7 @@ they aren't on the LAN too:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.2.0
+    image: bradley-connect:1.2.1
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -150,7 +150,7 @@ Before deploying, in the Tailscale admin console:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.2.0
+    image: bradley-connect:1.2.1
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -322,6 +322,11 @@ whole-library zips downloading at once:
   pairing and the comma's pinned certificate carry over.
   - **Rollback:** point the stack back at the previous tag. Database columns a newer version added stay and are
     ignored by the older one.
+
+### 1.2.1
+
+- **Video seeking:** each build of a drive's video gets its own URL (`?v=<build>`); an old build's URL redirects to the
+  current one. Fixes a timeline click landing at the end of an earlier, shorter build. No database change, no backfill.
 
 ### 1.2.0
 
