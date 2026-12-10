@@ -77,7 +77,7 @@ At run time the container needs no internet access.
 ```sh
 git clone --depth 1 --branch mazda-starpilot --filter=blob:none --sparse https://github.com/ShibeTemple/openpilot.git bc-src
 cd bc-src && git sparse-checkout set tools/bradley_connect
-docker build -t bradley-connect:1.1.0 tools/bradley_connect
+docker build -t bradley-connect:1.2.0 tools/bradley_connect
 ```
 
 ## 3. The certificate
@@ -116,7 +116,7 @@ they aren't on the LAN too:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.1.0
+    image: bradley-connect:1.2.0
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -150,7 +150,7 @@ Before deploying, in the Tailscale admin console:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.1.0
+    image: bradley-connect:1.2.0
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -320,6 +320,22 @@ whole-library zips downloading at once:
   - Losing the database means pairing the comma again.
 - **Updating:** pull the branch, rebuild the image with a new tag, change the tag in the stack and redeploy. Data,
   pairing and the comma's pinned certificate carry over.
+  - **Rollback:** point the stack back at the previous tag. Database columns a newer version added stay and are
+    ignored by the older one.
+
+### 1.2.0
+
+- **Missed sync:** segments deleted on the comma before their files arrived are kept with what did arrive and shown as
+  "Missed sync" instead of "Uploading". The database gains a `segments.gone` column on first start (added in place;
+  nothing to run by hand).
+- **Synced first:** the server tells the comma which segments it has in full; the comma deletes those before
+  unsynced ones when it runs low on space. Needs the matching comma software.
+- **Speed-control data in the Claude bundle, with a backfill.** On first start the worker queues one `reanalyze` job
+  per segment that has a log on the server, a minute later, one at a time. A meta marker (`analysis_version`) makes it
+  run once per analysis version, so a restart or a rollback and redeploy doesn't queue it again. It only rewrites
+  `/data/derived/.../seg/<n>.rlog.npz|.qlog.npz` and `.json`, each through a temporary file. About 0.8 s and 115 MB
+  peak per segment: a few minutes for a few hundred segments. Progress: `SELECT state, count(*) FROM jobs WHERE
+  kind='reanalyze' GROUP BY state`.
 
 ## Without a name: the ts.net address
 

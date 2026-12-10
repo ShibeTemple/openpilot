@@ -38,6 +38,9 @@ def segment_log(route_index: int, idx: int, seconds: float = 6.0, hz: float = 10
     lag = 0.8 if 3.0 <= t < 4.0 else 1.0  # late into the curve for a second
     add(t + 0.004, controlsState={"lateralControlState": {"torqueState": {
       "active": engaged, "desiredLateralAccel": curve, "actualLateralAccel": curve * lag, "error": curve * (1 - lag)}}})
+    stop = t >= seconds - 1.0
+    add(t + 0.0045, longitudinalPlan={"aTarget": -1.0 if stop else 0.2, "shouldStop": stop, "hasLead": True})
+    add(t + 0.0046, radarState={"leadOne": {"present": True, "dRel": 30.0 - t, "vLead": v - 1.0, "radar": True}})
     if k % int(hz) == 0:
       add(t + 0.005, gpsLocationExternal={"latitude": 37.0 + abs_t * 1e-4, "longitude": -122.0 + abs_t * 1e-4,
                                           "hasFix": True})

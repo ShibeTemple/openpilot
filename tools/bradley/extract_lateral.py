@@ -4,7 +4,7 @@
 
 Standalone on purpose (runs on a laptop): needs only numpy, pycapnp and zstandard, plus this repo checkout for the log
 schema. Keeps no GPS, camera or audio data: speed, steering, controller internals, learned delay/torque/vehicle params,
-model curvature, engagement state and alerts.
+model curvature, engagement state and alerts, and speed control (the plan, the lead ahead, what was asked of the car).
 
   python3 tools/bradley/extract_lateral.py ~/comma-logs/routes ~/comma-logs/extracted
 
@@ -23,6 +23,10 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
+# Bumped when the arrays gain fields, so Bradley Connect rebuilds what it already stored (worker.schedule_backfill).
+#   2: speed control (carState accel/cruise, carControl accel/state/resume, carOutput accel, the longitudinal plan, the
+#      lead, the model's go/stop, controlsState.forceDecel)
+VERSION = 2
 
 
 def load_schema(repo: Path):
@@ -59,7 +63,7 @@ def safe(fn, default=np.nan):
 
 def extract(log, raw: bytes) -> tuple[dict, dict]:
   series: dict[str, list] = defaultdict(list)
-  meta: dict = {"events": [], "alerts": [], "carParams": None, "init": None, "bradley": None}
+  meta: dict = {"events": [], "alerts": [], "carParams": None, "init": None, "bradley": None, "version": VERSION}
   last_events: tuple = ()
   last_alert = ("", "")
   t0 = None
@@ -82,17 +86,22 @@ def extract(log, raw: bytes) -> tuple[dict, dict]:
           torqueEps=cs.steeringTorqueEps, pressed=cs.steeringPressed, yawRate=cs.yawRate, standstill=cs.standstill,
           blinker=int(cs.leftBlinker) - int(cs.rightBlinker), cruise=cs.cruiseState.enabled,
           faultTemp=cs.steerFaultTemporary, faultPerm=safe(lambda: cs.steerFaultPermanent, False),
-          gas=safe(lambda: cs.gasPressed, False), brake=safe(lambda: cs.brakePressed, False))
+          gas=safe(lambda: cs.gasPressed, False), brake=safe(lambda: cs.brakePressed, False),
+          aEgo=cs.aEgo, cruiseSpeed=safe(lambda: cs.cruiseState.speed), cruiseAvailable=safe(lambda: cs.cruiseState.available, False),
+          cruiseStandstill=safe(lambda: cs.cruiseState.standstill, False))
     elif which == "carControl":
       cc = event.carControl
       add("cc", latActive=cc.latActive, longActive=safe(lambda: cc.longActive, False), enabled=cc.enabled,
-          torque=cc.actuators.torque, curvature=cc.actuators.curvature)
+          torque=cc.actuators.torque, curvature=cc.actuators.curvature, accel=safe(lambda: cc.actuators.accel),
+          longState=int(safe(lambda: cc.actuators.longControlState.raw, -1)),
+          resume=safe(lambda: cc.cruiseControl.resume, False), cancel=safe(lambda: cc.cruiseControl.cancel, False))
     elif which == "carOutput":
       out = event.carOutput.actuatorsOutput
-      add("co", torque=out.torque, torqueCan=safe(lambda: out.torqueOutputCan))
+      add("co", torque=out.torque, torqueCan=safe(lambda: out.torqueOutputCan), accel=safe(lambda: out.accel))
     elif which == "controlsState":
       ctl = event.controlsState
-      values = {"curvature": ctl.curvature, "desiredCurvature": safe(lambda: ctl.desiredCurvature)}
+      values = {"curvature": ctl.curvature, "desiredCurvature": safe(lambda: ctl.desiredCurvature),
+                "forceDecel": safe(lambda: ctl.forceDecel, False)}
       lat = ctl.lateralControlState
       if safe(lambda: lat.which(), "") == "torqueState":
         ts = lat.torqueState
@@ -104,7 +113,18 @@ def extract(log, raw: bytes) -> tuple[dict, dict]:
     elif which == "modelV2":
       m = event.modelV2
       add("model", curvature=m.action.desiredCurvature, laneChange=int(safe(lambda: m.meta.laneChangeState.raw, 0)),
-          frameDropPerc=safe(lambda: m.frameDropPerc))
+          frameDropPerc=safe(lambda: m.frameDropPerc), accel=safe(lambda: m.action.desiredAcceleration),
+          shouldStop=safe(lambda: m.action.shouldStop, False))
+    elif which == "longitudinalPlan":
+      lp = event.longitudinalPlan
+      add("plan", aTarget=safe(lambda: lp.aTarget), shouldStop=safe(lambda: lp.shouldStop, False),
+          hasLead=safe(lambda: lp.hasLead, False), source=int(safe(lambda: lp.longitudinalPlanSource.raw, -1)),
+          fcw=safe(lambda: lp.fcw, False), allowThrottle=safe(lambda: lp.allowThrottle, True))
+    elif which == "radarState":
+      lead = event.radarState.leadOne
+      add("lead", present=safe(lambda: lead.present, False), dRel=safe(lambda: lead.dRel), vLead=safe(lambda: lead.vLead),
+          aLead=safe(lambda: lead.aLeadK), yRel=safe(lambda: lead.yRel), radar=safe(lambda: lead.radar, False),
+          prob=safe(lambda: lead.modelProb))
     elif which == "lateralDelay":  # StarPilot name; mazda-frogpilot's liveDelay has the same ordinal
       d = event.lateralDelay
       add("delay", value=d.lateralDelay, estimate=d.lateralDelayEstimate, std=d.lateralDelayEstimateStd,
