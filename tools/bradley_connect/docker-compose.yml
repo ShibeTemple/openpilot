@@ -2,7 +2,7 @@
 # shape B, the container as its own tailnet node, is in DEVOPS.md too).
 services:
   bradley-connect:
-    image: bradley-connect:1.1.0
+    image: bradley-connect:1.2.0
     build: .
     container_name: bradley-connect
     restart: unless-stopped

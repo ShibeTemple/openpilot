@@ -157,7 +157,11 @@ Made {made} by {server} from {count} drive(s), {segments} one-minute segment(s){
   (load with `numpy.load`). Keys are `<service>.<field>`, each service with its own `<service>.t` (seconds, log
   monotonic time): `cs` carState, `cc` carControl, `co` carOutput, `ctl` controlsState torque controller, `model`
   modelV2, `delay` lateralDelay, `params` vehicleParameters (liveParameters), `torqued` lateralTorqueParameters, `sd`
-  selfdriveState, `motion` deviceMotion. The `.json` has `meta` (car params, software version, onroad events, alerts)
+  selfdriveState, `motion` deviceMotion, `plan` longitudinalPlan (aTarget, shouldStop, hasLead, source, fcw,
+  allowThrottle), `lead` radarState.leadOne (present, dRel, vLead, aLead, yRel, radar, prob). Speed control is in `cs`
+  (vEgo, aEgo, cruiseSpeed, cruiseStandstill), `cc` (accel, longState, resume, cancel), `co.accel`, `ctl.forceDecel`
+  and `model` (accel, shouldStop). `meta.version` is the extract_lateral version (2 has the speed-control fields; a
+  segment still at 1 is waiting for the server's backfill). The `.json` has `meta` (car params, software version, onroad events, alerts)
   and `summary` (the one-line summary). `source` in drives.json says whether a segment came from the rlog (100 Hz) or
   the qlog (10 Hz).{light_detail}
 - `summary.jsonl`: extract_lateral's summary of every segment, one JSON object per line.

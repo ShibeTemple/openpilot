@@ -7,6 +7,7 @@
   video  join the small videos into video.mp4, and the hover-scrub sprite
   hd     join the full-resolution videos into hd.mp4
   route  add the segments up into the drive: totals, timeline.json, poster
+  reanalyze  rebuild one segment's analysis arrays after extract_lateral gained fields (the backfill: see schedule_backfill)
 The process restarts itself when its memory grows past BC_WORKER_RSS_MB (default 300), between jobs.
 """
 # ruff: noqa: TID251  (the server stores wall-clock times)
@@ -327,7 +328,51 @@ def job_route(key: str) -> None:
   build_route(int(key))
 
 
-HANDLERS = {"qlog": job_qlog, "rlog": job_rlog, "qcam": job_qcam, "video": job_video, "hd": job_hd, "route": job_route}
+def job_reanalyze(key: str) -> None:
+  """Rebuild one segment's analysis arrays (seg/<n>.rlog.npz, or .qlog.npz when there is no rlog) with the current
+  extract_lateral. Writes only those files, each through a temporary file, so the old arrays stay until the new ones
+  are complete. The steering watch, charts and drive totals are left alone: they don't use the new fields."""
+  route_id, idx = (int(x) for x in key.split(":"))
+  route = _route(route_id)
+  raw = paths().raw(route["device_id"], route["name"], idx)
+  seg_dir = paths().derived(route["device_id"], route["name"], "seg")
+  rlog = first_present(raw, RLOGS)
+  if rlog is not None:
+    arrays, meta, summary = logs.analysis(rlog)
+    _save_analysis(route, idx, "rlog", arrays, meta, summary)
+    return
+  qlog = first_present(raw, QLOGS)
+  if qlog is not None and not os.path.isfile(os.path.join(seg_dir, f"{idx}.rlog.npz")):
+    arrays, meta, summary = logs.analysis(qlog)
+    _save_analysis(route, idx, "qlog", arrays, meta, summary)
+
+
+HANDLERS = {"qlog": job_qlog, "rlog": job_rlog, "qcam": job_qcam, "video": job_video, "hd": job_hd, "route": job_route,
+            "reanalyze": job_reanalyze}
+BACKFILL_KEY = "analysis_version"
+BACKFILL_DELAY = 60.0  # let the server settle (and any upload's own jobs go first) before the backfill starts
+
+
+def schedule_backfill() -> int:
+  """Once per extract_lateral version: queue a reanalyze job for every segment with a log on the server, then record
+  the version in meta. Idempotent: a restart, or a rollback and redeploy of the same version, queues nothing; db.enqueue
+  also never queues the same segment twice. Returns how many segments were queued."""
+  version = logs.extract_lateral.VERSION
+  if db.get_meta(BACKFILL_KEY) == version:
+    return 0
+  queued = 0
+  sql = " ".join(("SELECT s.route_id, s.idx, r.device_id, r.name FROM segments s JOIN routes r ON r.id = s.route_id",
+                  "ORDER BY s.route_id, s.idx"))
+  for row in db.q(sql):
+    raw = paths().raw(row["device_id"], row["name"], row["idx"])
+    if first_present(raw, RLOGS) is None and first_present(raw, QLOGS) is None:
+      continue
+    db.enqueue("reanalyze", f"{row['route_id']}:{row['idx']}", delay=BACKFILL_DELAY)
+    queued += 1
+  db.set_meta(BACKFILL_KEY, version)
+  if queued:
+    print(f"worker: analysis v{version}: queued {queued} segments to reanalyze", flush=True)
+  return queued
 
 
 def _rss_mb() -> float:
@@ -360,6 +405,7 @@ def main(data_dir: str) -> None:
   _paths["value"] = Paths(data_dir)
   logs.TMP_DIR["path"] = _paths["value"].tmp()
   db.requeue_running()
+  schedule_backfill()
   try:
     os.nice(5)
   except OSError:
