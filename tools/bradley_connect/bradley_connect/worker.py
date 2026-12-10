@@ -8,6 +8,7 @@
   hd     join the full-resolution videos into hd.mp4
   route  add the segments up into the drive: totals, timeline.json, poster
   reanalyze  rebuild one segment's analysis arrays after extract_lateral gained fields (the backfill: see schedule_backfill)
+  reparse    parse one segment's log again after the parser changed, then rebuild the drive (also a backfill)
 The process restarts itself when its memory grows past BC_WORKER_RSS_MB (default 300), between jobs.
 """
 # ruff: noqa: TID251  (the server stores wall-clock times)
@@ -145,7 +146,22 @@ def _route_offsets(route) -> dict[int, float]:
     return {}
   base_idx, base_t0 = rows[0]["idx"], rows[0]["t0"]
   start = base_t0 - base_idx * 60 * 10**9
-  return {r["idx"]: round((r["t0"] - start) * 1e-9, 3) for r in rows}
+  offsets = {r["idx"]: round((r["t0"] - start) * 1e-9, 3) for r in rows}
+  if len(offsets) > 1 and len(set(offsets.values())) == 1:  # parsed before 1.2.2: every t0 was the drive's start
+    return {}
+  return offsets
+
+
+def _refresh_video_maps(route) -> None:
+  """Put the segments' current drive offsets into video.json / hd.json (the videos themselves don't change)."""
+  for kind in ("video", "hd"):
+    path = paths().derived(route["device_id"], route["name"], f"{kind}.json")
+    info = _read_json(path)
+    if not info or not info.get("map"):
+      continue
+    fresh = _video_map(route, [row[:3] for row in info["map"]])
+    if fresh != info["map"]:
+      _write_json(path, {**info, "map": fresh})
 
 
 def _video_map(route, parts: list[list[float]]) -> list[list[float]]:
@@ -326,6 +342,23 @@ def build_route(route_id: int) -> dict:
 
 def job_route(key: str) -> None:
   build_route(int(key))
+  _refresh_video_maps(_route(int(key)))
+
+
+def job_reparse(key: str) -> None:
+  """Parse one segment's log again for its timing and drive-page data (seg/<n>.json, segments.t0/duration), from the
+  qlog, or the rlog when there is no qlog, then rebuild the drive. The analysis arrays are left alone."""
+  route_id, idx = (int(x) for x in key.split(":"))
+  route = _route(route_id)
+  raw = paths().raw(route["device_id"], route["name"], idx)
+  log = first_present(raw, QLOGS) or first_present(raw, RLOGS)
+  if log is None:
+    return
+  seg = logs.parse_segment(log)
+  _write_json(paths().derived(route["device_id"], route["name"], "seg", f"{idx}.json"), seg)
+  db.run("UPDATE segments SET parsed=?, wall=?, t0=?, duration=? WHERE route_id=? AND idx=?", time.time(), seg["wall"],
+         seg["t0"], seg["stats"]["duration"], route_id, idx)
+  db.enqueue("route", str(route_id), delay=3.0, max_wait=60.0)
 
 
 def job_reanalyze(key: str) -> None:
@@ -348,17 +381,26 @@ def job_reanalyze(key: str) -> None:
 
 
 HANDLERS = {"qlog": job_qlog, "rlog": job_rlog, "qcam": job_qcam, "video": job_video, "hd": job_hd, "route": job_route,
-            "reanalyze": job_reanalyze}
+            "reanalyze": job_reanalyze, "reparse": job_reparse}
 BACKFILL_KEY = "analysis_version"
+PARSE_KEY = "parse_version"
 BACKFILL_DELAY = 60.0  # let the server settle (and any upload's own jobs go first) before the backfill starts
 
 
 def schedule_backfill() -> int:
-  """Once per extract_lateral version: queue a reanalyze job for every segment with a log on the server, then record
-  the version in meta. Idempotent: a restart, or a rollback and redeploy of the same version, queues nothing; db.enqueue
-  also never queues the same segment twice. Returns how many segments were queued."""
-  version = logs.extract_lateral.VERSION
-  if db.get_meta(BACKFILL_KEY) == version:
+  """Once per version: queue a job for every segment with a log on the server, then record the version in meta. A
+  `reanalyze` per extract_lateral version (analysis_version), a `reparse` per segment-parser version (parse_version).
+  Idempotent: a restart, or a rollback and redeploy of the same version, queues nothing; db.enqueue also never queues
+  the same segment twice. Returns how many jobs were queued."""
+  queued = 0
+  for kind, key, version in (("reanalyze", BACKFILL_KEY, logs.extract_lateral.VERSION),
+                             ("reparse", PARSE_KEY, logs.PARSE_VERSION)):
+    queued += _backfill(kind, key, version)
+  return queued
+
+
+def _backfill(kind: str, marker: str, version: int) -> int:
+  if db.get_meta(marker) == version:
     return 0
   queued = 0
   sql = " ".join(("SELECT s.route_id, s.idx, r.device_id, r.name FROM segments s JOIN routes r ON r.id = s.route_id",
@@ -367,11 +409,11 @@ def schedule_backfill() -> int:
     raw = paths().raw(row["device_id"], row["name"], row["idx"])
     if first_present(raw, RLOGS) is None and first_present(raw, QLOGS) is None:
       continue
-    db.enqueue("reanalyze", f"{row['route_id']}:{row['idx']}", delay=BACKFILL_DELAY)
+    db.enqueue(kind, f"{row['route_id']}:{row['idx']}", delay=BACKFILL_DELAY)
     queued += 1
-  db.set_meta(BACKFILL_KEY, version)
+  db.set_meta(marker, version)
   if queued:
-    print(f"worker: analysis v{version}: queued {queued} segments to reanalyze", flush=True)
+    print(f"worker: {marker} {version}: queued {queued} segments to {kind}", flush=True)
   return queued
 
 

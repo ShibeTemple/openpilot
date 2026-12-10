@@ -77,7 +77,7 @@ At run time the container needs no internet access.
 ```sh
 git clone --depth 1 --branch mazda-starpilot --filter=blob:none --sparse https://github.com/ShibeTemple/openpilot.git bc-src
 cd bc-src && git sparse-checkout set tools/bradley_connect
-docker build -t bradley-connect:1.2.1 tools/bradley_connect
+docker build -t bradley-connect:1.2.2 tools/bradley_connect
 ```
 
 ## 3. The certificate
@@ -116,7 +116,7 @@ they aren't on the LAN too:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.2.1
+    image: bradley-connect:1.2.2
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -150,7 +150,7 @@ Before deploying, in the Tailscale admin console:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.2.1
+    image: bradley-connect:1.2.2
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -322,6 +322,19 @@ whole-library zips downloading at once:
   pairing and the comma's pinned certificate carry over.
   - **Rollback:** point the stack back at the previous tag. Database columns a newer version added stay and are
     ignored by the older one.
+
+### 1.2.2
+
+- **Timeline clicks land at the end of the video (fixed):** each segment's start time (`segments.t0`) was taken from the
+  drive's initData, which loggerd stamps once and writes at the head of every segment, so every segment had the drive's
+  start and the video map's drive offsets were all the same. The parser now starts a segment at its first other
+  message.
+- **Backfill, automatic, once:** a minute after start the worker queues one `reparse` job per segment with a log (meta
+  marker `parse_version = 2`; log line `worker: parse_version 2: queued N segments to reparse`). Each parses the qlog
+  (the rlog where there is no qlog: slower), rewrites `seg/<n>.json` and the segment's row, then the drive is rebuilt,
+  which also rewrites the drive-offset column of `video.json` / `hd.json`. The videos are not rebuilt and keep their
+  URLs. Until a drive is done, a map whose offsets are all equal falls back to a minute per segment.
+  Progress: `SELECT state, count(*) FROM jobs WHERE kind IN ('reparse', 'route') GROUP BY kind, state`.
 
 ### 1.2.1
 

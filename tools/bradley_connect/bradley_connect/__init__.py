@@ -15,4 +15,4 @@ Layout of this package:
   tailscale.py   optional embedded Tailscale, so the server lives only on your tailnet
   app.py         the listeners: the web app (loopback / tailnet), HTTPS at BC_HOSTNAME, and the device port (LAN)
 """
-VERSION = "1.2.1"
+VERSION = "1.2.2"

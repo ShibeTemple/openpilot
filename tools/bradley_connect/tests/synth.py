@@ -19,8 +19,10 @@ def segment_log(route_index: int, idx: int, seconds: float = 6.0, hz: float = 10
   def add(t, **kw):
     out.append(log.Event.new_message(logMonoTime=t0 + int(t * 1e9), valid=True, **kw).to_bytes())
 
-  add(0.0, initData={"version": "0.11.3", "gitBranch": "mazda-starpilot", "gitCommit": "abc123", "dirty": False,
-                     "wallTimeNanos": int((WALL0 + route_index * 86400 + idx * seg_len) * 1e9)})
+  drive_start = 1000 + route_index * 10000 - 2.0  # loggerd's one initData for the drive heads every segment
+  out.append(log.Event.new_message(logMonoTime=int(drive_start * 1e9), valid=True, initData={
+    "version": "0.11.3", "gitBranch": "mazda-starpilot", "gitCommit": "abc123", "dirty": False,
+    "wallTimeNanos": int((WALL0 + route_index * 86400 - 2.0) * 1e9)}).to_bytes())
   add(0.001, carParams={"carFingerprint": "MAZDA_CX_30"})
   n = int(seconds * hz)
   for k in range(n):
