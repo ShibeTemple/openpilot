@@ -81,6 +81,7 @@ function page(main, drive, tl, shell, query) {
   // ---- player ------------------------------------------------------------------------------------------------------------------
   const hasVideo = !!drive.video;
   let vmap = makeMap(drive.video_map);
+  let bust = 0;
   const video = h('video', { playsinline: '', muted: '', preload: 'metadata', poster: drive.poster || undefined });
   video.muted = true;
   const speedEl = h('b', null, '—');
@@ -107,6 +108,7 @@ function page(main, drive, tl, shell, query) {
     video.addEventListener('pause', () => { st.playing = false; player.classList.remove('playing'); playBtn.replaceChildren(icon('play')); syncFromVideo(); });
     video.addEventListener('ended', () => { st.playing = false; player.classList.remove('playing'); playBtn.replaceChildren(icon('play')); });
     video.addEventListener('seeked', () => { seekFellShort(); if (!st.playing) syncFromVideo(); });
+    video.addEventListener('loadedmetadata', () => checkLength());
     video.addEventListener('click', () => togglePlay());
     video.addEventListener('dblclick', () => toggleFullscreen());
     video.addEventListener('error', () => {
@@ -188,11 +190,35 @@ function page(main, drive, tl, shell, query) {
   // time
   function clamp(t) { return Math.max(0, Math.min(T, t)); }
 
-  // the file's version in its URL: the video is rebuilt as segments arrive, and a browser that kept byte ranges of an
-  // earlier, shorter build would otherwise play (and seek in) that one
+  // the build in the URL: the video is rebuilt as segments arrive, and a browser that kept byte ranges of an earlier,
+  // shorter build would otherwise seek in that one (landing at its end, in another part of the drive). `bust` forces a
+  // fresh copy when the browser still has a wrong one (`bust`, declared with the player).
   function videoUrl(q) {
-    const len = q === 'hd' ? drive.hd : drive.video;
-    return `${base}/${q === 'hd' ? 'hd' : 'video'}.mp4${len ? `?v=${Math.round(len * 1000)}` : ''}`;
+    const v = q === 'hd' ? drive.hd_v : drive.video_v;
+    const params = [v ? `v=${encodeURIComponent(v)}` : null, bust ? `r=${bust}` : null].filter(Boolean);
+    return `${base}/${q === 'hd' ? 'hd' : 'video'}.mp4${params.length ? `?${params.join('&')}` : ''}`;
+  }
+  function expectedLength() {  // seconds of video the server built, from its map
+    const map = st.quality === 'hd' ? drive.hd_map : drive.video_map;
+    return map && map.length ? map.reduce((sum, row) => sum + (row[2] || 0), 0) : null;
+  }
+  // a video shorter or longer than the server built is a stale copy: fetch it again once, and go back to where we were
+  let reloaded = false;
+  function reloadVideo(at) {
+    if (reloaded) return false;
+    reloaded = true;
+    bust = Date.now();
+    const wasPlaying = !video.paused;
+    video.src = videoUrl(st.quality);
+    video.addEventListener('loadedmetadata', () => {
+      if (at !== null) { seekWant = Math.max(0, at); video.currentTime = seekWant; }
+      if (wasPlaying) video.play().catch(() => {});
+    }, { once: true });
+    return true;
+  }
+  function checkLength() {
+    const want = expectedLength();
+    if (want && Number.isFinite(video.duration) && Math.abs(video.duration - want) > 2) reloadVideo(video.currentTime || null);
   }
 
   let seekWant = null, seekWarned = false;
@@ -209,6 +235,7 @@ function page(main, drive, tl, shell, query) {
     const want = seekWant;
     seekWant = null;
     if (want === null || seekWarned || Math.abs(video.currentTime - want) < 3) return;
+    if (reloadVideo(want)) return;
     seekWarned = true;
     const dur = Number.isFinite(video.duration) ? `${Math.round(video.duration)} s` : 'unknown';
     toast(`The video would not seek to ${Math.round(want)} s (it landed at ${Math.round(video.currentTime)} s, the browser reports ${dur} of video). Reload the page; if it keeps happening, tell Claude which browser this is.`, { bad: true });
@@ -1083,7 +1110,7 @@ function page(main, drive, tl, shell, query) {
       if (!alive) return;
       try {
         const fresh = await api(base);
-        const changed = ['processing', 'segments', 'video', 'hd', 'poster', 'duration'].some((k) => JSON.stringify(fresh[k]) !== JSON.stringify(drive[k])) ||
+        const changed = ['processing', 'segments', 'video', 'hd', 'video_v', 'hd_v', 'poster', 'duration'].some((k) => JSON.stringify(fresh[k]) !== JSON.stringify(drive[k])) ||
           JSON.stringify(fresh.files) !== JSON.stringify(drive.files);
         if (changed && (!hasVideo || video.paused) && !document.querySelector('.scrim')) {
           rememberDrive(fresh);
