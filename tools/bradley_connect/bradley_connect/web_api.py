@@ -23,7 +23,7 @@ import shutil
 import time
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from bradley_connect import VERSION, bundles, db
 from bradley_connect.device_api import create_pair_code, hash_token, rlog_policy
@@ -165,6 +165,7 @@ def get_drive(request: Request):
   for kind in ("video", "hd"):
     info = _read_json(paths.derived(r["device_id"], r["name"], f"{kind}.json"))
     out[f"{kind}_map"] = info.get("map") if info else None
+    out[f"{kind}_v"] = media_version(paths.derived(r["device_id"], r["name"], f"{kind}.mp4"))
   device = db.one("SELECT id, name, device_type FROM devices WHERE id=?", r["device_id"])
   out["device"] = dict(device) if device else None
   neighbours = db.q("SELECT id, COALESCE(start_wall, created) AS t FROM routes WHERE hidden=0 AND segments>0 AND id!=? " +
@@ -262,7 +263,19 @@ def _segment_dirs(paths: Paths, r) -> list[str]:
 MEDIA = {"video.mp4": "video/mp4", "hd.mp4": "video/mp4", "poster.jpg": "image/jpeg", "sprite.jpg": "image/jpeg"}
 
 
+def media_version(path: str) -> str | None:
+  """A tag for one build of a drive's video: it changes whenever the file is rebuilt (a new file, put in place)."""
+  try:
+    st = os.stat(path)
+  except OSError:
+    return None
+  return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
 def drive_media(request: Request):
+  """A drive's video is rebuilt as its segments arrive, under the same name. The page asks for ?v=<build>: one URL is
+  only ever one build, so a browser can't splice byte ranges of an earlier build (a seek into a shorter video that
+  lands somewhere else) into this one. An old build's URL is sent on to the current one."""
   r = _route_or_none(request.path_params["key"])
   name = request.path_params["name"]
   if r is None or name not in MEDIA:
@@ -270,6 +283,13 @@ def drive_media(request: Request):
   path = _paths().derived(r["device_id"], r["name"], name)
   if not os.path.isfile(path):
     return _error("not ready", 404)
+  if name.endswith(".mp4"):
+    want, have = request.query_params.get("v"), media_version(path)
+    if want is not None and have is not None and want != have:
+      return RedirectResponse(f"{request.url.path}?v={have}", status_code=302, headers={"Cache-Control": "no-store"})
+    if want is not None:
+      return FileResponse(path, media_type=MEDIA[name], headers={"Cache-Control": "private, max-age=3600"})
+    return FileResponse(path, media_type=MEDIA[name], headers={"Cache-Control": "no-cache"})
   return FileResponse(path, media_type=MEDIA[name], headers={"Cache-Control": "private, max-age=60"})
 
 
