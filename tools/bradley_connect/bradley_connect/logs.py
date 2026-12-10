@@ -113,8 +113,11 @@ def parse_segment(path: str) -> dict:
     return _parse_segment(raw, path)
 
 
+PARSE_VERSION = 2  # 2: a segment's t0 is its own first message, not the drive's initData
+
+
 def _parse_segment(raw, path: str) -> dict:
-  out: dict = {"v": 1, "source": os.path.basename(path), "t0": None, "t1": None, "wall": None, "init": {},
+  out: dict = {"v": PARSE_VERSION, "source": os.path.basename(path), "t0": None, "t1": None, "wall": None, "init": {},
                "fingerprint": "", "series": {k: [] for k in ("t", "v", "des", "act", "angle", "cmd", "out")},
                "engaged": [], "lat": [], "overrides": [], "bookmarks": [], "alerts": [], "gps": [], "learned": {}}
   stats = {"duration": 0.0, "distance": 0.0, "moving_s": 0.0, "engaged_s": 0.0, "engaged_moving_s": 0.0, "lat_s": 0.0,
@@ -132,9 +135,11 @@ def _parse_segment(raw, path: str) -> dict:
   mono = 0
   for which, event in _events(raw):
     mono = event.logMonoTime
-    if t0 is None:
+    # loggerd writes the drive's one initData (stamped when the drive started) at the head of every segment: the
+    # segment starts at its first other message
+    if t0 is None and which != "initData":
       t0 = mono
-    t = (mono - t0) * 1e-9
+    t = (mono - t0) * 1e-9 if t0 is not None else 0.0
     if which == "carState":
       cs = event.carState
       speed = float(cs.vEgo)
