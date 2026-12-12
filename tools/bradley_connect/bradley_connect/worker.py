@@ -384,6 +384,7 @@ HANDLERS = {"qlog": job_qlog, "rlog": job_rlog, "qcam": job_qcam, "video": job_v
             "reanalyze": job_reanalyze, "reparse": job_reparse}
 BACKFILL_KEY = "analysis_version"
 PARSE_KEY = "parse_version"
+HOLES_KEY = "holes_version"
 BACKFILL_DELAY = 60.0  # let the server settle (and any upload's own jobs go first) before the backfill starts
 
 
@@ -392,11 +393,32 @@ def schedule_backfill() -> int:
   `reanalyze` per extract_lateral version (analysis_version), a `reparse` per segment-parser version (parse_version).
   Idempotent: a restart, or a rollback and redeploy of the same version, queues nothing; db.enqueue also never queues
   the same segment twice. Returns how many jobs were queued."""
+  mark_holes()
   queued = 0
   for kind, key, version in (("reanalyze", BACKFILL_KEY, logs.extract_lateral.VERSION),
                              ("reparse", PARSE_KEY, logs.PARSE_VERSION)):
     queued += _backfill(kind, key, version)
   return queued
+
+
+def mark_holes() -> int:
+  """Once (meta holes_version): segments below a drive's highest known one that the server has no row for were deleted
+  on the comma before it ever listed them (device_api.plan records these as they happen from 1.2.3 on). Returns how
+  many were recorded."""
+  if db.get_meta(HOLES_KEY) == 1:
+    return 0
+  now, added = time.time(), 0
+  with db.transaction():
+    for route in db.q("SELECT route_id, MAX(idx) AS top FROM segments GROUP BY route_id"):
+      known = {r["idx"] for r in db.q("SELECT idx FROM segments WHERE route_id=?", route["route_id"])}
+      for idx in range(route["top"]):
+        if idx not in known:
+          db.run("INSERT INTO segments(route_id, idx, have, gone) VALUES(?,?,?,?)", route["route_id"], idx, "{}", now)
+          added += 1
+    db.set_meta(HOLES_KEY, 1)
+  if added:
+    print(f"worker: recorded {added} segments deleted on the comma before they synced", flush=True)
+  return added
 
 
 def _backfill(kind: str, marker: str, version: int) -> int:

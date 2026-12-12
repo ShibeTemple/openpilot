@@ -243,6 +243,13 @@ def plan(device, body: dict, rlog_policy: str) -> dict:
       for idx, files in segs.items():
         db.run("INSERT INTO segments(route_id, idx, on_device, have) VALUES(?,?,?,?) " +
                "ON CONFLICT(route_id, idx) DO UPDATE SET on_device=excluded.on_device, gone=NULL", route_id, idx, db.dumps(files), "{}")
+      # The comma numbers a drive's segments from 0 and deletes oldest first: an index below the highest it lists, that it
+      # doesn't list and the server never heard of, was deleted before it ever synced. Recorded as gone with nothing
+      # known about its files (on_device NULL), so the drive reads "Missed sync" instead of waiting for it forever.
+      for idx in range(max(segs)):
+        if idx not in segs and idx not in have:
+          db.run("INSERT INTO segments(route_id, idx, have, gone) VALUES(?,?,?,?) ON CONFLICT(route_id, idx) DO NOTHING",
+                 route_id, idx, "{}", now)
       count = max(max(segs) + 1, db.one("SELECT COALESCE(MAX(idx), -1) + 1 AS n FROM segments WHERE route_id=?", route_id)["n"])
       db.run("UPDATE routes SET segments=MAX(segments, ?) WHERE id=?", count, route_id)
       info = db.one("SELECT want_hd, want_rlog, hidden FROM routes WHERE id=?", route_id)

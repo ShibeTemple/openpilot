@@ -357,7 +357,8 @@ export async function render(main, params, shell, query) {
   async function poll() {
     clearTimeout(pollTimer);
     if (!state.alive) return;
-    const active = state.drives.some((d) => d.processing || (d.files && d.files.qlog < d.files.segments) || (d.want_hd && !d.hd));
+    const active = state.drives.some((d) => d.processing || (d.files && d.files.qlog + (d.files.qlog_missed || 0) < d.files.segments) ||
+      (d.want_hd && !d.hd));
     const online = shell.status && (shell.status.devices || []).some((d) => d.online);
     if ((active || online) && !document.hidden && !state.loading) {
       try {

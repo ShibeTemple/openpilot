@@ -63,6 +63,19 @@ def _busy_routes() -> set[int]:
   return out
 
 
+NEVER_LISTED = ("qlog.zst", "qcamera.ts")  # what the comma always uploads (rlogs depend on the server's policy)
+
+
+def _segment_missed(s) -> list[str]:
+  """The files of a gone segment that never arrived."""
+  if s["gone"] is None:
+    return []
+  dev, have = db.loads(s["on_device"], {}) or {}, db.loads(s["have"], {}) or {}
+  if s["on_device"] is None and not have:
+    return list(NEVER_LISTED)
+  return sorted(n for n, size in dev.items() if n != "fcamera.hevc" and have.get(n) != size)
+
+
 def _file_counts(route_ids: list[int]) -> dict[int, dict]:
   out = {rid: {"segments": 0, "qlog": 0, "rlog": 0, "qcamera": 0, "fcamera": 0, "on_device": 0, "rlog_on_device": 0,
                "fcamera_on_device": 0, "qcamera_on_device": 0, "qlog_on_device": 0,
@@ -75,7 +88,7 @@ def _file_counts(route_ids: list[int]) -> dict[int, dict]:
     have, dev = db.loads(row["have"], {}) or {}, db.loads(row["on_device"], {}) or {}
     c["segments"] += 1
     if row["gone"] is not None:  # deleted on the comma: what it listed and never sent is a missed sync, not on its way
-      lost = [n for n in dev if have.get(n) != dev[n] and n != "fcamera.hevc"]  # HD only ever uploads on request
+      lost = _segment_missed(row)  # HD only ever uploads on request; never listed at all: all of it
       c["missed"] += bool(lost)
       c["qlog_missed"] += any(n in lost for n in QLOGS)
       c["rlog_missed"] += any(n in lost for n in RLOGS)
@@ -158,9 +171,7 @@ def get_drive(request: Request):
   seg_rows = db.q("SELECT idx, have, on_device, gone, parsed, duration FROM segments WHERE route_id=? ORDER BY idx", r["id"])
   out["segment_files"] = [{"idx": s["idx"], "have": db.loads(s["have"], {}) or {},
                            "on_device": None if s["gone"] is not None else db.loads(s["on_device"], None),
-                           "missed": sorted(n for n, size in (db.loads(s["on_device"], {}) or {}).items()
-                                            if s["gone"] is not None and n != "fcamera.hevc" and
-                                            (db.loads(s["have"], {}) or {}).get(n) != size),
+                           "missed": _segment_missed(s),
                            "parsed": bool(s["parsed"]), "duration": s["duration"]} for s in seg_rows]
   for kind in ("video", "hd"):
     info = _read_json(paths.derived(r["device_id"], r["name"], f"{kind}.json"))

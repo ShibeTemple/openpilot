@@ -81,6 +81,9 @@ function page(main, drive, tl, shell, query) {
   // ---- player ------------------------------------------------------------------------------------------------------------------
   const hasVideo = !!drive.video;
   let vmap = makeMap(drive.video_map);
+  // stretches of the drive with no video (segments deleted on the comma before they synced, or never recorded)
+  const gaps = hasVideo ? videoGaps(drive.video_map, T) : [];
+  const gapAt = (t) => gaps.find(([a, b]) => t >= a && t < b) || null;
   let bust = 0;
   const video = h('video', { playsinline: '', muted: '', preload: 'metadata', poster: drive.poster || undefined });
   video.muted = true;
@@ -231,6 +234,15 @@ function page(main, drive, tl, shell, query) {
     update();
   }
 
+  let gapNoted = null;
+  function noteGap(t) {  // a click where there's no video: say so, rather than the playhead jumping without a word
+    const gap = gapAt(t);
+    if (!gap || gap === gapNoted) return;
+    gapNoted = gap;
+    const after = gap[1] < T - 0.5 ? ` The video picks up at ${fmtClock(gap[1])}.` : '';
+    toast(`No video from ${fmtClock(gap[0])} to ${fmtClock(gap[1])}: those segments never reached the server.${after}`);
+  }
+
   function seekFellShort() {  // the browser put the video somewhere else than asked: say so once rather than jump silently
     const want = seekWant;
     seekWant = null;
@@ -344,6 +356,22 @@ function page(main, drive, tl, shell, query) {
     for (const [s, e] of engaged) ctx.fillRect(tx(s, w), y0, Math.max(1.5, tx(e, w) - tx(s, w)), y1 - y0);
     ctx.fillStyle = green;
     for (const [s, e] of lat) ctx.fillRect(tx(s, w), y0, Math.max(1.5, tx(e, w) - tx(s, w)), y1 - y0);
+    // no video: diagonal hatching over the track
+    ctx.strokeStyle = withAlpha(cssVar('--text'), 0.22);
+    ctx.lineWidth = 1;
+    for (const [a, b] of gaps) {
+      const x0 = tx(a, w), x1 = tx(b, w);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y0, Math.max(1, x1 - x0), y1 - y0);
+      ctx.clip();
+      ctx.fillStyle = withAlpha(cssVar('--surface-3'), 0.7);
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.beginPath();
+      for (let x = x0 - (y1 - y0); x < x1; x += 6) { ctx.moveTo(x, y1); ctx.lineTo(x + (y1 - y0), y0); }
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
     // steering-watch events and takeovers: a pin each, coloured and listed in the legend
     for (const e of events) {
@@ -418,7 +446,9 @@ function page(main, drive, tl, shell, query) {
   tlWrap.addEventListener('pointerdown', (e) => {
     dragging = true;
     tlWrap.setPointerCapture(e.pointerId);
-    seek(xt(e.offsetX, tlWrap.clientWidth));
+    const t = xt(e.offsetX, tlWrap.clientWidth);
+    seek(t);
+    noteGap(t);
   });
   tlWrap.addEventListener('pointermove', (e) => {
     const w = tlWrap.clientWidth;
@@ -446,7 +476,7 @@ function page(main, drive, tl, shell, query) {
     const t = st.hoverT;
     const near = events.filter((e) => Math.abs(tx(e.t, w) - x) <= 6);
     const ev = near.length ? near.reduce((a, b) => (Math.abs(a.t - t) < Math.abs(b.t - t) ? a : b)) : null;
-    hoverLabel.replaceChildren(h('b', null, fmtClock(t)), ev ? ` · ${eventInfo(ev).title}` : '');
+    hoverLabel.replaceChildren(h('b', null, fmtClock(t)), ev ? ` · ${eventInfo(ev).title}` : gapAt(t) ? ' · no video' : '');
     const frame = frameAt(t);
     hoverFrame.classList.toggle('hidden', !frame);
     if (frame) {
@@ -1100,7 +1130,8 @@ function page(main, drive, tl, shell, query) {
 
   let pollTimer = 0;
   let alive = true;
-  const arriving = () => drive.processing || tl.pending || (drive.files && drive.files.qlog < drive.files.segments) || (drive.want_hd && !drive.hd);
+  const arriving = () => drive.processing || tl.pending ||
+    (drive.files && drive.files.qlog + (drive.files.qlog_missed || 0) < drive.files.segments) || (drive.want_hd && !drive.hd);
   function schedulePoll() {
     clearTimeout(pollTimer);
     if (alive && arriving()) poll();
@@ -1169,6 +1200,20 @@ function eventInfo(ev) {
     if (e.speed) detail += `${detail ? ' · ' : ''}${fmtSpeed(e.speed)}`;
   }
   return { title: info.long, detail, icon: info.icon };
+}
+
+// the drive times [start, end] with no video, from the video map's [segment, video start, length, drive offset] rows
+function videoGaps(map, T) {
+  if (!map || !map.length) return [];
+  const rows = map.map(([, , len, doff]) => [doff, doff + len]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let cursor = 0;
+  for (const [a, b] of rows) {
+    if (a - cursor > 1) out.push([cursor, a]);
+    cursor = Math.max(cursor, b);
+  }
+  if (T - cursor > 1) out.push([cursor, T]);
+  return out;
 }
 
 // drive time <-> video time, through the gaps where a segment has no video

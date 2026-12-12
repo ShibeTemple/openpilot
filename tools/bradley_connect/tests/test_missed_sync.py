@@ -110,3 +110,36 @@ def test_device_tags_the_synced_segments(tmp_path):
   assert daemon.mark_synced(names, root=str(tmp_path)) == 1
   assert os.getxattr(tmp_path / f"{ROUTE}--0", SYNCED_ATTR_NAME) == SYNCED_ATTR_VALUE
   assert daemon.mark_synced(names, root=str(tmp_path)) == 0  # already tagged: nothing rewritten
+
+
+def test_segments_deleted_before_the_comma_ever_listed_them_are_missed():
+  # the comma kept only 3..5 of a drive: 0..2 were freed before any sync, so the server never heard of them
+  device_api.plan(DEVICE, inventory(3, 4, 5), "all")
+  for idx in (3, 4, 5):
+    received(idx, FULL)
+  c = counts()
+  assert c["segments"] == 6 and c["missed"] == 3 and c["qlog_missed"] == 3 and c["qcamera_missed"] == 3
+  assert c["qlog"] == 3 and c["on_device"] == 3  # not "Uploading 3/6": nothing is left to wait for
+  route_id = db.one("SELECT id FROM routes WHERE name=?", ROUTE)["id"]
+  first = db.one("SELECT * FROM segments WHERE route_id=? AND idx=0", route_id)
+  assert web_api._segment_missed(first) == list(web_api.NEVER_LISTED)  # the drive page marks it missed
+  device_api.plan(DEVICE, inventory(3, 4, 5), "all")  # the next sync changes nothing
+  assert counts()["missed"] == 3
+
+
+def test_a_hole_the_comma_later_lists_is_no_longer_missed():
+  device_api.plan(DEVICE, inventory(0, 2), "all")
+  assert counts()["missed"] == 1
+  device_api.plan(DEVICE, inventory(0, 1, 2), "all")  # listed after all (an inventory that skipped it)
+  assert counts()["missed"] == 0 and counts()["on_device"] == 3
+
+
+def test_existing_drives_get_their_holes_once(tmp_path):
+  from bradley_connect import worker
+  worker.configure_for_tests(str(tmp_path / "data"))
+  device_api.plan(DEVICE, inventory(3, 4), "all")
+  route_id = db.one("SELECT id FROM routes WHERE name=?", ROUTE)["id"]
+  db.run("DELETE FROM segments WHERE route_id=? AND idx < 3", route_id)  # as on a server from before 1.2.3
+  db.run("DELETE FROM meta WHERE key=?", worker.HOLES_KEY)
+  assert worker.mark_holes() == 3 and counts()["missed"] == 3
+  assert worker.mark_holes() == 0  # once

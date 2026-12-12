@@ -77,7 +77,7 @@ At run time the container needs no internet access.
 ```sh
 git clone --depth 1 --branch mazda-starpilot --filter=blob:none --sparse https://github.com/ShibeTemple/openpilot.git bc-src
 cd bc-src && git sparse-checkout set tools/bradley_connect
-docker build -t bradley-connect:1.2.2 tools/bradley_connect
+docker build -t bradley-connect:1.2.3 tools/bradley_connect
 ```
 
 ## 3. The certificate
@@ -116,7 +116,7 @@ they aren't on the LAN too:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.2.2
+    image: bradley-connect:1.2.3
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -150,7 +150,7 @@ Before deploying, in the Tailscale admin console:
 ```yaml
 services:
   bradley-connect:
-    image: bradley-connect:1.2.2
+    image: bradley-connect:1.2.3
     container_name: bradley-connect
     restart: unless-stopped
     mem_limit: 512m
@@ -322,6 +322,16 @@ whole-library zips downloading at once:
   pairing and the comma's pinned certificate carry over.
   - **Rollback:** point the stack back at the previous tag. Database columns a newer version added stay and are
     ignored by the older one.
+
+### 1.2.3
+
+- **Segments deleted before their first sync:** when the comma lists a drive, any segment below the highest one it lists
+  that it doesn't list and the server never heard of is recorded as gone (a `segments` row with `gone` set and no
+  `on_device`), so the drive reads "Missed sync N" instead of "Uploading" forever. On first start the worker records
+  these holes once for drives already on the server (meta `holes_version = 1`; log line
+  `worker: recorded N segments deleted on the comma before they synced`). No new columns, no files rewritten.
+- **The timeline shows where there is no video:** stretches with no video (a missing start or end, or a hole) are
+  hatched, the hover card says "no video", and a click there says where the video picks up.
 
 ### 1.2.2
 
