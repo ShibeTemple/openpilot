@@ -133,3 +133,81 @@ class StoppedLeadRelease:
     except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, RuntimeError):
       self.reset()
       return False
+
+
+# ---- Mazda: mazda-frogpilot's stop-and-go ----------------------------------------------------------------------------
+# mazda-frogpilot has no standstill hold of its own: once openpilot's planner says go behind a lead that has pulled
+# away it presses RESUME and the car goes. Here the CEM standstill hold kept the plan on STOP until the release above
+# had a continuous 0.5 s of every one of its checks (radar/vision agreement, the second lead also moving, a strictly
+# rising plan tail, 0.95 model probability), which on the CX-30 a single noisy frame restarts; the driver pressed the
+# gas first (drive 0000003a 1222-1224 s: lead 6.6 -> 10 m at 0.7 -> 3.3 m/s, model and planner both go, comma STOP).
+# This one asks what mazda-frogpilot asks, plus the model as the red-light guard: openpilot's own planner going, the
+# model not stopping and the lead ahead pulling away, together for DEPARTED_DWELL_NS. A failing frame only restarts
+# the dwell once it has lasted DEPARTED_GLITCH_NS; the driver, a disengage, a sign stop or a forced stop end it at once.
+DEPARTED_DWELL_NS = 300_000_000
+DEPARTED_GLITCH_NS = 200_000_000
+DEPARTED_SOURCES = ('carState', 'carControl', 'selfdriveState', 'radarState', 'modelV2')
+DEPARTED_LEAD_SPEED_MPS = 0.5  # the lead is moving off, not creeping
+DEPARTED_LEAD_MAX_M = 30.
+DEPARTED_LEAD_YREL_M = 1.5
+DEPARTED_LEAD_ACCEL_MIN = -0.5  # pulling away, not braking again
+DEPARTED_MODEL_GO_ACCEL = 0.05
+DEPARTED_PLAN_GO_ACCEL = 0.1  # the planner's own go (should_stop() is a < 0.1)
+
+
+def departed_owner_for(cp):
+  try:
+    return DepartedLeadRelease() if _supported(cp) and cp.brand == 'mazda' else None
+  except (AttributeError, TypeError, ValueError):
+    return None
+
+
+class DepartedLeadRelease:
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.since_ns = self.bad_since_ns = 0
+
+  def _hard_veto(self, sm, cp, planner, detector, now_ns, drive_id):
+    car, control = sm['carState'], sm['carControl']
+    return (not _supported(cp) or type(now_ns) is not int or type(drive_id) is not int or not 0 < drive_id < now_ns or
+            not detector.committed or not detector.standstill_committed or detector.standstill_reason == 'sign' or
+            not all(sm.valid[name] and sm.alive[name] and drive_id < sm.logMonoTime[name] <= now_ns and
+                    now_ns - sm.logMonoTime[name] <= MAX_AGE_NS for name in DEPARTED_SOURCES) or
+            not car.canValid or car.canTimeout or car.accFaulted or car.doorOpen or car.seatbeltUnlatched or
+            not car.standstill or car.gearShifter != structs.CarState.GearShifter.drive or
+            car.gasPressed or car.brakePressed or not control.enabled or not control.longActive or
+            not sm['selfdriveState'].enabled or
+            planner.force_stop_plan.forcing or planner.force_stop_plan.should_stop)
+
+  @staticmethod
+  def _going(sm, planner):
+    model, lead = sm['modelV2'], sm['radarState'].leadOne
+    return bool(planner.mpc.solution_status == 0 and planner.output_should_stop is False and
+                math.isfinite(planner.output_a_target) and planner.output_a_target > DEPARTED_PLAN_GO_ACCEL and
+                not model.action.shouldStop and math.isfinite(model.action.desiredAcceleration) and
+                model.action.desiredAcceleration >= DEPARTED_MODEL_GO_ACCEL and
+                lead.present and all(math.isfinite(v) for v in (lead.dRel, lead.vLead, lead.aLeadK, lead.yRel)) and
+                LEAD_MIN_GAP_M <= lead.dRel <= DEPARTED_LEAD_MAX_M and abs(lead.yRel) <= DEPARTED_LEAD_YREL_M and
+                lead.vLead >= DEPARTED_LEAD_SPEED_MPS and lead.aLeadK >= DEPARTED_LEAD_ACCEL_MIN)
+
+  def sample(self, sm, cp, planner, detector, *, now_ns, drive_id):
+    try:
+      if self._hard_veto(sm, cp, planner, detector, now_ns, drive_id):
+        self.reset()
+        return False
+      if self._going(sm, planner):
+        self.bad_since_ns = 0
+        if not self.since_ns:
+          self.since_ns = now_ns
+        return now_ns - self.since_ns >= DEPARTED_DWELL_NS
+      if self.since_ns:
+        if not self.bad_since_ns:
+          self.bad_since_ns = now_ns
+        if now_ns - self.bad_since_ns >= DEPARTED_GLITCH_NS:
+          self.reset()
+      return False
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, RuntimeError):
+      self.reset()
+      return False

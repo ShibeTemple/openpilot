@@ -157,9 +157,10 @@ def conditional_handoff_for_frame(host: ConditionalPlannerHost | None, sm, CP, n
 
 def apply_conditional_stop_hold(host, planner, sm, CP, now_ns: int, drive_id: int, *, now_boot_ns: int | None = None, sample_skew_ns: int = 0) -> bool:
   def unavailable():
-    owner = getattr(host, 'stopped_lead_release', None)
-    if owner is not None:
-      owner.reset()
+    for name in ('stopped_lead_release', 'departed_lead_release'):
+      owner = getattr(host, name, None)
+      if owner is not None:
+        owner.reset()
     return False
 
   if (host is None or not CP.openpilotLongitudinalControl or CP.passive or CP.dashcamOnly or
@@ -203,7 +204,18 @@ def apply_conditional_stop_hold(host, planner, sm, CP, now_ns: int, drive_id: in
     owner = owner_for(CP)
     if owner is not None:
       host.stopped_lead_release = owner
-  if owner is not None and owner.sample(sm, CP, planner, host.mode.projector.stop_detector, now_ns=now_ns, drive_id=drive_id):
+  # Mazda: mazda-frogpilot's stop-and-go (planner go + model go + the lead pulling away). Sampled every frame so its
+  # dwell keeps counting whichever release ends the hold.
+  departed = getattr(host, 'departed_lead_release', None)
+  if departed is None and not getattr(host, 'departed_lead_release_checked', False):
+    from openpilot.starpilot.conditional_mode.stop_release import departed_owner_for
+    departed = departed_owner_for(CP)
+    host.departed_lead_release, host.departed_lead_release_checked = departed, True
+  departed_go = departed is not None and departed.sample(sm, CP, planner, host.mode.projector.stop_detector,
+                                                         now_ns=now_ns, drive_id=drive_id)
+  if departed_go or owner is not None and owner.sample(sm, CP, planner, host.mode.projector.stop_detector, now_ns=now_ns, drive_id=drive_id):
+    if departed is not None:
+      departed.reset()
     detector = host.mode.projector.stop_detector
     detector.committed = detector.standstill_committed = False
     detector.commit_clear_since_s = None
