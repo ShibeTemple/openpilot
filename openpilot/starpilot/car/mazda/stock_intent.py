@@ -2,11 +2,16 @@ from opendbc.car import structs
 from opendbc.car.mazda.stock_aol import qualified
 from openpilot.cereal import log
 from openpilot.selfdrive.car.cruise import CRUISE_LONG_PRESS
-from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE, ButtonType
+from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE, ButtonType, GearShifter
 
 # A MAIN edge held for the MAIN-off fault to clear arms within this window or not at all. Panda's
 # own MAIN grant waits 300 ms for the host request that follows the arm.
 MAIN_EDGE_HOLD_NS = 100_000_000
+# MAIN on is a level, as in mazda-frogpilot: while MAIN stays on and nothing says no, a MAIN edge that was dropped
+# (a fault still active on the edge frame, or one that outlasted MAIN_EDGE_HOLD_NS) is offered again this often.
+# Each offer is the same synthetic MAIN press and goes through every gate a first edge does.
+MAIN_RETRY_NS = 500_000_000
+MAIN_RETRY_AFTER_REJECTION_NS = 2_000_000_000
 EventName = log.OnroadEvent.EventName
 
 
@@ -28,6 +33,8 @@ class MazdaStockCardIntent(AolCardIntent):
     self.main_off_response_current = False
     self.cancel_held = False
     self.cancel_ticks = 0
+    self.main_retry_ns = 0  # when MAIN, still on, may offer its press again; 0 while MAIN is off
+    self.main_session_off = False  # the driver turned AOL off with a mapped Cancel since MAIN came on
 
   def _observe_main_off_response(self, sm, CS, *, native, panda_ready, now_ns, producer):
     """Qualify only the healthy MAIN-off reply still current at a new MAIN edge.
@@ -126,10 +133,22 @@ class MazdaStockCardIntent(AolCardIntent):
   def cancel_action(self, action):
     if action == AOL_TOGGLE and self.settings.enabled:
       self.allowed_latch = not self.allowed_latch
+      self.main_session_off = not self.allowed_latch  # off by the driver: MAIN doesn't offer again until it cycles
       if self.allowed_latch:
         self.pause_lateral = False
     else:
       self._perform(action)
+
+  def _main_retry_allowed(self, state, kwargs) -> bool:
+    """Offer MAIN's press again only where a fresh MAIN press would arm AOL and nothing else: AOL not already on (a
+    press then would toggle it off), not paused, cruise not engaged, no fault, MAIN mapped to plain arming."""
+    return bool(self.settings.enabled and not self.main_session_off and not self.allowed_latch and
+                not self.pause_lateral and not state.cruiseState.enabled and not kwargs.get('standard_enabled') and
+                self.main_action != AOL_TOGGLE and self.lkas_action != AOL_TOGGLE and
+                kwargs.get('fault_active') is not True and not self._fault_inhibit and
+                not self.cancel_held and not self.startup_main_pending and
+                not state.steerFaultPermanent and not state.accFaulted and
+                state.gearShifter not in (GearShifter.park, GearShifter.reverse, GearShifter.neutral, GearShifter.unknown))
 
   def update(self, CS, **kwargs):
     state = structs.CarState(**CS.to_dict())
@@ -179,6 +198,18 @@ class MazdaStockCardIntent(AolCardIntent):
         else:
           # The deadline stays bound to the physical edge; waiting never renews it.
           self.main_pending_ns = pending_ns
+      if not available:
+        self.main_retry_ns = 0
+        self.main_session_off = False
+      elif now_ns <= 0:
+        pass
+      elif not self.main_retry_ns:
+        self.main_retry_ns = now_ns + MAIN_RETRY_NS  # MAIN just came on: its own edge goes first
+      elif (now_ns >= self.main_retry_ns > 0 and not self.main_pulse and not self.main_pending_ns and
+            self._main_retry_allowed(state, kwargs)):
+        events.append(structs.CarState.ButtonEvent(type=ButtonType.mainCruise, pressed=True))
+        self.main_pulse = True
+        self.main_retry_ns = now_ns + MAIN_RETRY_NS
       self.main_seen = True
       self.main_available = available
     else:
@@ -205,6 +236,9 @@ class MazdaStockCardIntent(AolCardIntent):
         self.startup_main_source_ns = source_ns
     state.buttonEvents = events
     super().update(state.as_reader(), **kwargs)
+    rejection_ns = kwargs.get('native_rejection_ns', 0)
+    if rejection_ns and self.main_retry_ns and now_ns > 0:
+      self.main_retry_ns = max(self.main_retry_ns, now_ns + MAIN_RETRY_AFTER_REJECTION_NS)
     if startup_main and not self._fault_inhibit:
       self.allowed_latch = True
       self._last_latch_edge_ns = kwargs.get('now_ns', 0)
