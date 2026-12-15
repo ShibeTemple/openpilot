@@ -87,6 +87,27 @@ def compile_model(onnx_path, pkl_path):
 
 compile_model('models/dmonitoring_model.onnx', 'models/dmonitoring_model_tinygrad.pkl')
 
+scarab_onnx = File('models/driving_supercombo.onnx').abspath
+scarab_pkl = File('models/scarab_driving_tinygrad.pkl').abspath
+scarab_receipt = File('models/scarab_driving_tinygrad.build.json').abspath
+if (arch == 'comma_arm64' and not laptop_qcom_import) or os.getenv('COMPILE_SCARAB') == '1':
+  scarab_cache = compiler_cache if arch == 'comma_arm64' else Path(Dir('#.cache/model-compiler/scarab').abspath)
+  scarab_tmp = scarab_cache / 'tmp'
+  os.makedirs(scarab_tmp, exist_ok=True)
+  scarab_tg_flags = tg_flags if arch == 'comma_arm64' else 'DEV=CPU:CLANG IMAGE=0 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1'
+  scarab_cmd = (f'{scarab_tg_flags} {mac_brew_string} PYTHONDONTWRITEBYTECODE=1 '
+                f'TMPDIR="{scarab_tmp}" PYTHONPATH="{Dir("#").abspath}" '
+                f'{taskset}python3 "{Dir("#scripts/model_compiler.py").abspath}" '
+                f'--model scarab --version v16 --input-dir "{Dir("models").abspath}" '
+                f'--output-dir "{Dir("models").abspath}"')
+  scarab_deps = [scarab_onnx, Dir('#scripts/model_compiler.py').abspath,
+                 Dir('#openpilot/starpilot/models/compile.py').abspath, Value(scarab_cmd)]
+  if arch == 'comma_arm64':
+    scarab_deps = tinygrad_files + scarab_deps
+  scarab_node = lenv.Command([scarab_pkl, scarab_receipt], scarab_deps, Action(scarab_cmd, "  [SCARAB] $TARGET"))
+  lenv.Precious(scarab_node)
+  lenv.NoClean(scarab_node)
+
 model_w, model_h = MEDMODEL_INPUT_SIZE
 for cam_w, cam_h in camera_configs:
   warp_pkl_path = File(f"models/driving_warp_{cam_w}x{cam_h}_tinygrad.pkl").abspath

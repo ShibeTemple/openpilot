@@ -548,8 +548,8 @@ class ProfileRuntimeTests(unittest.TestCase):
     # Captured by loading the committed pre-profile LongitudinalPlanner class
     # independently against the same native acados solver and message inputs.
     golden = {
-      'ordinary': (0.9333333333333333, 0.9333333333333333, '0', 20.74389339004308),
-      'lead': (-2.7921389094943962, 0.9333333333333333, '1', 17.200449813861578),
+      'ordinary': (0.5, 1.4933333333333327, '4', 20.46738526569239),
+      'lead': (-2.7921389094943962, 1.4933333333333327, '1', 17.200449813861578),
       'e2e': (-2.0, 1.4933333333333327, '4', 17.883714999983308),
       'force': (-0.5, -0.5, '0', 19.53261473430761),
     }

@@ -10,6 +10,11 @@ BUNDLED_CURRENT = "bundled-current"
 DEFAULT_SMALL = "cheddar"
 DEFAULT_SMALL_SHA256 = "e72274cbb666f1e81c4750de8593c7d9409e13751339f9fd3e74febd36bc96bd"
 DEFAULT_SMALL_SIZE = 86376298
+SCARAB_MODEL_ID = "scarab"
+SCARAB_VERSION = "v16"
+SCARAB_ONNX_NAME = "driving_supercombo.onnx"
+SCARAB_ONNX_PATH = "openpilot/selfdrive/modeld/models/driving_supercombo.onnx"
+SCARAB_ONNX_SHA256 = "586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c"
 GENERATION = "v26"
 COMPILER_REVISION = "9d0446a4ba8a532c8b674fb6ad795af015cd9dcf"
 ARTIFACT_ABI = "tinygrad_single_v1_arena"
@@ -44,8 +49,10 @@ BUNDLED = (
 
 CATALOG = BUNDLED + tuple(ModelEntry(
   model_id=m["id"], name=m["name"],
-  source_sha256=DEFAULT_SMALL_SHA256 if m["id"] == DEFAULT_SMALL else "",
-  source_path="openpilot/selfdrive/modeld/models/cheddar_driving_tinygrad.pkl" if m["id"] == DEFAULT_SMALL else "",
+  source_sha256=(DEFAULT_SMALL_SHA256 if m["id"] == DEFAULT_SMALL else
+                 SCARAB_ONNX_SHA256 if m["id"] == SCARAB_MODEL_ID else ""),
+  source_path=("openpilot/selfdrive/modeld/models/cheddar_driving_tinygrad.pkl" if m["id"] == DEFAULT_SMALL else
+               SCARAB_ONNX_PATH if m["id"] == SCARAB_MODEL_ID else ""),
   compiler_revision=COMPILER_REVISION, artifact_abi=ARTIFACT_ABI, selectable=True,
   version=m["version"], uses_external_gpu=bool(m.get("uses_external_gpu", False)),
 ) for m in json.loads(CATALOG_PATH.read_text())["models"])

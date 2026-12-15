@@ -23,7 +23,8 @@ from urllib.request import urlopen
 
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, SCARAB_MODEL_ID, SCARAB_ONNX_NAME, SCARAB_ONNX_SHA256, SCARAB_VERSION,
+  model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -205,16 +206,22 @@ def catalog(root: Path = ROOT) -> dict[str, dict]:
 
 
 def preferences(root: Path = ROOT) -> dict:
-  default = {"small": DEFAULT_SMALL, "big": "", "userFavorites": [], "sortMode": "name",
-             "randomizer": False, "blacklistedModels": []}
+  scarab_ready = compiled_scarab() is not None
+  default = {"small": SCARAB_MODEL_ID if scarab_ready else DEFAULT_SMALL, "big": "", "userFavorites": [],
+             "sortMode": "name", "randomizer": False, "blacklistedModels": []}
   try:
     saved = read_json(root / "preferences.json", 16384)
     entries = model_entries(root)
+    if saved.get("scarabDefaultApplied") is True:
+      default["scarabDefaultApplied"] = True
     for profile in ("small", "big"):
       mid = saved.get(profile)
       if isinstance(mid, str) and (mid == BUNDLED_CURRENT or (profile == "big" and mid == "") or (
           mid in entries and entries[mid].uses_external_gpu == (profile == "big"))):
-        default[profile] = (DEFAULT_SMALL if profile == "small" else "") if mid == BUNDLED_CURRENT else mid
+        if profile == "small" and scarab_ready and saved.get("scarabDefaultApplied") is not True:
+          default["small"] = SCARAB_MODEL_ID
+        else:
+          default[profile] = (DEFAULT_SMALL if profile == "small" else "") if mid == BUNDLED_CURRENT else mid
     for key in ("userFavorites", "blacklistedModels"):
       if isinstance(saved.get(key), list):
         default[key] = list(dict.fromkeys(x for x in saved[key] if isinstance(x, str) and x in entries))
@@ -283,6 +290,37 @@ def jetlink_active_big(entries: dict[str, dict], pick: dict | None) -> tuple[str
   return mid, f"{name} · from the Jetlink app" if isinstance(name, str) and name else "Jetlink app's choice"
 
 
+def compiled_scarab() -> tuple[Path, str, int] | None:
+  """Return verified locally compiled Scarab artifact (path, sha256, size), or None if absent/invalid."""
+  pkl_path = SHIPPED_MODELS / f"{SCARAB_MODEL_ID}_driving_tinygrad.pkl"
+  receipt_path = SHIPPED_MODELS / f"{SCARAB_MODEL_ID}_driving_tinygrad.build.json"
+  onnx_path = SHIPPED_MODELS / SCARAB_ONNX_NAME
+  try:
+    if any(p.is_symlink() or not p.is_file() for p in (pkl_path, receipt_path, onnx_path)):
+      return None
+    receipt = read_json(receipt_path, 16384)
+    if (receipt.get("model_id") != SCARAB_MODEL_ID or receipt.get("behavior_version") != SCARAB_VERSION or
+        receipt.get("compiler_revision") != COMPILER_REVISION or receipt.get("artifact_abi") != ARTIFACT_ABI or
+        receipt.get("source_sha256") != {SCARAB_ONNX_NAME: SCARAB_ONNX_SHA256}):
+      return None
+    expected_sha = receipt.get("artifact_sha256")
+    expected_size = receipt.get("artifact_size")
+    if (not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha) or
+        type(expected_size) is not int or not 0 < expected_size <= MAX_ARTIFACT):
+      return None
+    if pkl_path.stat().st_size != expected_size:
+      return None
+    with onnx_path.open("rb") as stream:
+      if hashlib.file_digest(stream, "sha256").hexdigest() != SCARAB_ONNX_SHA256:
+        return None
+    with pkl_path.open("rb") as stream:
+      if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha:
+        return None
+    return pkl_path, expected_sha, expected_size
+  except (OSError, ValueError, TypeError, KeyError):
+    return None
+
+
 def shipped_default() -> Path | None:
   from openpilot.common.file_chunker import materialize_file_chunked
 
@@ -331,24 +369,43 @@ def randomize_next_start(chestnut_available: bool, *, root: Path = ROOT, chooser
 
 
 def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: bool = False) -> RuntimeSelection:
+  scarab = compiled_scarab()
+  if scarab is not None:
+    try:
+      current = read_json(root / "preferences.json", 16384)
+    except (OSError, ValueError, TypeError):
+      current = {}
+    if current.get("scarabDefaultApplied") is not True:
+      with state_lock(root):
+        updated = preferences(root)
+        updated["small"] = SCARAB_MODEL_ID
+        updated["scarabDefaultApplied"] = True
+        atomic_json(root / "preferences.json", updated)
   prefs = randomize_next_start(chestnut_available, root=root) if randomize else preferences(root)
   entries = catalog(root)
   small, big = prefs["small"], prefs["big"]
   small_path = verified_artifact(small, entries, root)
-  shipped = small == DEFAULT_SMALL and small_path is None
-  if shipped:
+  shipped_sha = None
+  if small == SCARAB_MODEL_ID and small_path is None and scarab is not None:
+    small_path, shipped_sha, _ = scarab
+  elif small == DEFAULT_SMALL and small_path is None:
     small_path = shipped_default()
+    shipped_sha = DEFAULT_SMALL_SHA256
   if small_path is None:
-    small = DEFAULT_SMALL
-    shipped = True
-    small_path = shipped_default()
+    if scarab is not None:
+      small = SCARAB_MODEL_ID
+      small_path, shipped_sha, _ = scarab
+    else:
+      small = DEFAULT_SMALL
+      small_path = shipped_default()
+      shipped_sha = DEFAULT_SMALL_SHA256
   if small_path is None:
     raise ModelError("Shipped Cheddar is missing or corrupt; reinstall the validated model package")
   big_path = verified_artifact(big, entries, root) if big not in ("", BUNDLED_CURRENT) and chestnut_available else None
   allow_big = chestnut_available and big_path is not None
   return RuntimeSelection(small, small_path, entries[small]["version"], big, big_path,
                           entries[big]["version"] if big in entries else "current", allow_big,
-                          (DEFAULT_SMALL_SHA256 if shipped else entries[small]["artifact_sha256"]) if small_path is not None else None,
+                          (shipped_sha if shipped_sha is not None else entries[small]["artifact_sha256"]) if small_path is not None else None,
                           entries[big]["artifact_sha256"] if big_path is not None else None)
 
 
@@ -489,7 +546,9 @@ class ModelManager:
 
   def _installed(self, mid: str, entries: dict, variant: str = "standard") -> bool:
     if mid == BUNDLED_CURRENT:
-      return shipped_default() is not None
+      return compiled_scarab() is not None or shipped_default() is not None
+    if mid == SCARAB_MODEL_ID and variant == "standard" and compiled_scarab() is not None:
+      return True
     if mid == DEFAULT_SMALL and variant == "standard" and shipped_default() is not None:
       return True
     row = artifact_entry(mid, entries, variant)
@@ -515,6 +574,8 @@ class ModelManager:
       logging.exception("Could not save model verification for %s", mid)
 
   def _snapshot_installed(self, mid: str, row: dict, variant: str = "standard") -> tuple[bool, bool]:
+    if mid == SCARAB_MODEL_ID and variant == "standard" and compiled_scarab() is not None:
+      return True, False
     if mid == DEFAULT_SMALL and variant == "standard" and self._signature(mid, row, variant) is None:
       row = {**row, "shipped": True, "artifact_sha256": DEFAULT_SMALL_SHA256, "artifact_size": DEFAULT_SMALL_SIZE}
     artifact = artifact_entry(mid, {mid: row}, variant)
@@ -621,6 +682,7 @@ class ModelManager:
       jetlink_big = owner.chooses_big(jetlink)
       active_big, big_none = (jetlink_active_big(entries, owner.pick()) if jetlink_big else
                               (prefs["big"], "None — always use Active Small"))
+      scarab_ready = compiled_scarab() is not None
       models = []
       for mid, row in entries.items():
         installed, checking = self._snapshot_installed(mid, row)
@@ -630,7 +692,7 @@ class ModelManager:
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
-                       "builtin": mid == DEFAULT_SMALL,
+                       "builtin": mid == (SCARAB_MODEL_ID if scarab_ready else DEFAULT_SMALL),
                        "requiresGpu": requires_gpu, "gpuAvailable": gpu or not requires_gpu, "small": not requires_gpu,
                        "selectable": onnx_sha256(row) is not None if requires_gpu and jetlink_big else installed,
                        "downloadAvailable": published, "artifactSize": row.get("artifact_size", 0),
@@ -784,6 +846,8 @@ class ModelManager:
             self.jetlink_owner().choose(onnx_sha256(row), row.get("name", ""))
             return {"message": "Model selected for Jetlink"}
           saved[profile] = mid
+          if profile == "small" and compiled_scarab() is not None:
+            saved["scarabDefaultApplied"] = True
           atomic_json(self.root / "preferences.json", saved)
         return {**self.snapshot(), "message": "Model selected for the next drive"}
       if action == "delete":

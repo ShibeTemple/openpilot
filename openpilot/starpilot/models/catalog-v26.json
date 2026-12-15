@@ -1248,6 +1248,20 @@
       },
       "source_url": "https://github.com/commaai/openpilot/commit/b3ab22efe1be5d6c0ad46503f0985b26f8b7a36f",
       "version": "v16"
+    },
+    {
+      "community_favorite": true,
+      "id": "scarab",
+      "model_lab_eligible": true,
+      "model_size": "small",
+      "name": "Scarab (OP 1.0)",
+      "released": "2026-12-15",
+      "series": "OP Series",
+      "source_sha256": {
+        "driving_supercombo.onnx": "586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c"
+      },
+      "source_url": "https://github.com/commaai/openpilot/commit/64dce15d2592b306701995c1ab32ed09e2802be0",
+      "version": "v16"
     }
   ]
 }

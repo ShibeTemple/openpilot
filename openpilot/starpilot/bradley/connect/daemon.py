@@ -127,7 +127,6 @@ class Client:
     if proxies is None:
       return self.base
     if self._tailnet_base is None:
-      self._tailnet_base = self.base
       parts = urlsplit(self.base)
       host = parts.hostname or ""
       if "." in host and not host.endswith(".ts.net") and not _is_ip(host):
@@ -135,6 +134,11 @@ class Client:
         ip = tailscale.resolve(host)
         if ip:
           self._tailnet_base = parts._replace(netloc=ip + (f":{parts.port}" if parts.port else "")).geturl()
+        else:
+          cloudlog.warning("bradley connect: tailscale DNS failed to resolve %s", host)
+          return self.base
+      else:
+        self._tailnet_base = self.base
     return self._tailnet_base
 
   def _session(self, pin: str, with_token: bool) -> requests.Session:
@@ -492,7 +496,7 @@ def main() -> None:
           status["ts"] = "error"
       else:
         status.pop("ts", None)
-    if cfg["tailscale"] and not prefs_set and now - prefs_tried > 60.0:
+    if cfg["tailscale"] and (not prefs_set or status.get("ts") in ("starting", "error")) and now - prefs_tried > 60.0:
       from openpilot.starpilot.bradley.connect import tailscale
       prefs_tried = now
       prefs_set = tailscale.apply_prefs()  # nodes signed in before the tailnet's DNS and routes were accepted
