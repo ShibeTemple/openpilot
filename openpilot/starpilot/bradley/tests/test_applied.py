@@ -32,7 +32,7 @@ def test_car_off_changes_load_by_themselves(menu):
   s = applied.status(onroad=False)
   assert s.level == applied.NEXT_DRIVE
   assert s.color == applied.COLORS[applied.CURRENT]  # green: nothing to do
-  assert s.changes == ("Lateral Tune 27jwong → Claude", "Longitudinal Control Blended / openpilot → MRCC")
+  assert s.changes == ("Lateral Tune Adv. FP → Claude", "Longitudinal Control Blended / openpilot → MRCC")
 
 
 def test_car_on_with_older_settings_needs_a_restart(menu):
@@ -49,7 +49,7 @@ def test_car_on_with_older_settings_needs_a_restart(menu):
 def test_changing_back_is_current_again(menu):
   applied.record_drive()
   bradley.save(bradley.LATERAL_PROFILE, bradley.MORETORE)
-  bradley.save(bradley.LATERAL_PROFILE, bradley.JWONG)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.ADVANCED_FROGPILOT)
   assert applied.status(onroad=True).level == applied.CURRENT
 
 
@@ -68,7 +68,7 @@ def test_ghost_mode_needs_a_reboot(menu):
   for onroad in (False, True):
     s = applied.status(onroad)
     assert (s.level, s.title) == (applied.REBOOT, "Reboot needed")
-    assert s.changes == ("Ghost Mode off", "Lateral Tune 27jwong → FrogPilot")
+    assert s.changes == ("Ghost Mode off", "Lateral Tune Adv. FP → FrogPilot")
 
 
 def test_live_display_rows_never_need_a_restart(menu):
@@ -119,7 +119,7 @@ def test_steerwatch_falls_back_at_the_end_of_a_drive(menu):
 def test_onroad_info_line():
   from opendbc.car.mazda import bradley as b
   s = dict(b.DEFAULTS)
-  assert applied.info_line_text(s, None, True, 2, False) == "27jwong  |  Blended · 27jwong long  |  Relaxed"
+  assert applied.info_line_text(s, None, True, 2, False) == "Adv. FP  |  Blended · 27jwong long  |  Relaxed"
   s.update({b.LATERAL_PROFILE: b.CLAUDE, b.CLOSE_FOLLOW: True, b.STALK_EXPERIMENTAL: True})
   assert (applied.info_line_text(s, None, False, 0, True) ==
           "Claude  |  openpilot · 27jwong long  |  Aggressive · close follow · 4 bars = exp  |  STOCK MRCC")

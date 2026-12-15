@@ -12,6 +12,11 @@ from openpilot.selfdrive.monitoring.policy import DRIVER_MONITOR_SETTINGS, Drive
 AlertLevel = log.DriverMonitoringState.AlertLevel
 
 
+@pytest.fixture(autouse=True)
+def _isolated_params(tmp_path, monkeypatch):
+  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path / "params" / "d"))
+
+
 def _driver(distracted: bool):
   ds = log.DriverStateV2.new_message()
   d = ds.leftDriverData
@@ -97,9 +102,9 @@ def test_frogpilot_holds_alerts_back_only_at_a_standstill():
 
 def test_setting_is_saved_and_checked(tmp_path, monkeypatch):
   monkeypatch.setenv("PARAMS_ROOT", str(tmp_path / "params" / "d"))
-  assert bradley.driver_monitoring_policy() == bradley.DM_STARPILOT
-  bradley.save(bradley.DRIVER_MONITORING, bradley.DM_FROGPILOT)
   assert bradley.driver_monitoring_policy() == bradley.DM_FROGPILOT
+  bradley.save(bradley.DRIVER_MONITORING, bradley.DM_RELAXED)
+  assert bradley.driver_monitoring_policy() == bradley.DM_RELAXED
   with pytest.raises(ValueError):
     bradley.save(bradley.DRIVER_MONITORING, "off")
-  assert bradley.load()[bradley.DRIVER_MONITORING] == bradley.DM_FROGPILOT
+  assert bradley.load()[bradley.DRIVER_MONITORING] == bradley.DM_RELAXED
