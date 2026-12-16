@@ -228,7 +228,9 @@ def _stored() -> dict:
         settings[k] = bool(v)
     if settings[OPENPILOT_10] and stored.get(OP10_RULES) != 2:
       # saved while the switch locked the tune and monitoring: it was driving on both, with their learned values
-      settings[TUNE_BEFORE_OP10], settings[LATERAL_PROFILE] = settings[LATERAL_PROFILE], OP10
+      # (an early build stored OP10 itself as the tune: then there is no other tune to go back to)
+      underneath = settings[LATERAL_PROFILE] if settings[LATERAL_PROFILE] != OP10 else DEFAULTS[LATERAL_PROFILE]
+      settings[TUNE_BEFORE_OP10], settings[LATERAL_PROFILE] = underneath, OP10
       settings[DM_BEFORE_OP10], settings[DRIVER_MONITORING] = settings[DRIVER_MONITORING], DM_OP10
   except (OSError, ValueError, AttributeError):
     pass

@@ -115,6 +115,15 @@ def test_a_tune_in_the_profile_brings_its_values_but_not_frogpilots_code():
   assert bradley.advanced_frogpilot_active(cx30())
 
 
+def test_an_early_build_that_stored_the_op10_tune_switches_off_to_the_default():
+  import json
+  with open(bradley.settings_path(), "w") as f:
+    json.dump({bradley.OPENPILOT_10: True, bradley.LATERAL_PROFILE: bradley.OP10}, f)
+  assert bradley.load()[bradley.LATERAL_PROFILE] == bradley.OP10
+  bradley.save(bradley.OPENPILOT_10, False)
+  assert bradley.load()[bradley.LATERAL_PROFILE] == bradley.DEFAULTS[bradley.LATERAL_PROFILE]
+
+
 def test_cx30_tune():
   select()
   CP = cx30()
