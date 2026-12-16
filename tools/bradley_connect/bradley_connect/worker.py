@@ -242,7 +242,8 @@ def build_route(route_id: int) -> dict:
               "engaged": [], "lat": [], "overrides": [], "bookmarks": [], "alerts": [], "gps": [], "steer": [],
               "segments": []}
   totals = {"distance": 0.0, "moving_s": 0.0, "engaged_moving_s": 0.0, "lat_moving_s": 0.0, "speed_max": 0.0, "overrides": 0}
-  init, fingerprint, learned_first, learned_last, wall = {}, "", None, None, None
+  init, fingerprint, learned_first, learned_last = {}, "", None, None
+  walls = []
   for idx in sorted(segs):
     seg = segs[idx]
     offset = (seg["t0"] - base_ns) * 1e-9
@@ -269,8 +270,9 @@ def build_route(route_id: int) -> dict:
     if seg.get("learned"):
       learned_first = learned_first or seg["learned"]
       learned_last = seg["learned"]
-    if wall is None and seg.get("wall"):
-      wall = seg["wall"] - offset
+    if seg.get("wall"):
+      walls.append((seg["wall"] - offset, seg.get("wall_source")))
+  wall = drive_start(walls)
   timeline["engaged"] = [[round(s, 2), round(e, 2)] for s, e in _merge_spans(timeline["engaged"])]
   timeline["lat"] = [[round(s, 2), round(e, 2)] for s, e in _merge_spans(timeline["lat"])]
   timeline["gps"] = _thin(timeline["gps"], GPS_POINTS)
@@ -385,6 +387,18 @@ HANDLERS = {"qlog": job_qlog, "rlog": job_rlog, "qcam": job_qcam, "video": job_v
 BACKFILL_KEY = "analysis_version"
 PARSE_KEY = "parse_version"
 BACKFILL_DELAY = 60.0  # let the server settle (and any upload's own jobs go first) before the backfill starts
+
+
+def drive_start(walls: list[tuple[float, str | None]]) -> float | None:
+  """The drive's start (unix time) from its segments' estimates, in segment order: (start implied, logs.WALL_SOURCES
+  key; None from a parse before version 3 = the clock at the start). GPS from any segment wins; then the comma's clock,
+  the latest segment's, since a stale clock is only ever corrected later in the drive; then the clock at the start."""
+  best, best_rank = None, 0
+  for wall, source in walls:
+    rank = logs.WALL_SOURCES.get(source or "init", 1)
+    if rank > best_rank or (rank == best_rank == logs.WALL_SOURCES["clock"]):
+      best, best_rank = wall, rank
+  return best
 
 
 def schedule_backfill() -> int:

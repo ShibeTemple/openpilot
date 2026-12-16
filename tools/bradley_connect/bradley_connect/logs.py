@@ -113,18 +113,25 @@ def parse_segment(path: str) -> dict:
     return _parse_segment(raw, path)
 
 
-PARSE_VERSION = 2  # 2: a segment's t0 is its own first message, not the drive's initData
+# 2: a segment's t0 is its own first message, not the drive's initData
+# 3: its wall time comes from GPS when there is a fix, else the last clock sample, and says which (wall_source). A comma
+#    starts with its clock restored from before it was off and corrects it later; a drive that started before then was
+#    dated by the stale time (the same "12:36 am" on several drives).
+PARSE_VERSION = 3
+WALL_SOURCES = {"gps": 3, "clock": 2, "init": 1}  # most trustworthy first: satellites, a clock seen later, the start
+MIN_WALL_S = 1_500_000_000  # a clock set at all (after 2017)
 
 
 def _parse_segment(raw, path: str) -> dict:
-  out: dict = {"v": PARSE_VERSION, "source": os.path.basename(path), "t0": None, "t1": None, "wall": None, "init": {},
+  out: dict = {"v": PARSE_VERSION, "source": os.path.basename(path), "t0": None, "t1": None, "wall": None,
+               "wall_source": None, "init": {},
                "fingerprint": "", "series": {k: [] for k in ("t", "v", "des", "act", "angle", "cmd", "out")},
                "engaged": [], "lat": [], "overrides": [], "bookmarks": [], "alerts": [], "gps": [], "learned": {}}
   stats = {"duration": 0.0, "distance": 0.0, "moving_s": 0.0, "engaged_s": 0.0, "engaged_moving_s": 0.0, "lat_s": 0.0,
            "lat_moving_s": 0.0, "speed_max": 0.0, "overrides": 0}
   engaged, lat = _Intervals(), _Intervals()
   t0 = None
-  wall_init = None
+  wall_init = wall_clock = wall_gps = None  # (unix seconds, logMonoTime) pairs
   last_cs_t = None
   enabled = lat_active = pressed = False
   speed = 0.0
@@ -201,6 +208,8 @@ def _parse_segment(raw, path: str) -> dict:
       except Exception:
         fix = False
       lat_deg, lon_deg = float(g.latitude), float(g.longitude)
+      if fix and wall_gps is None and int(g.unixTimestampMillis) > MIN_WALL_S * 1000:
+        wall_gps = (int(g.unixTimestampMillis) * 1e-3, mono)
       if fix and t - last_gps_t >= 1.0 and (lat_deg or lon_deg) and abs(lat_deg) <= 90 and abs(lon_deg) <= 180:
         out["gps"].append([round(t, 1), round(lat_deg, 6), round(lon_deg, 6)])
         last_gps_t = t
@@ -217,20 +226,22 @@ def _parse_segment(raw, path: str) -> dict:
       i = event.initData
       out["init"] = {"version": str(i.version), "branch": str(i.gitBranch), "commit": str(i.gitCommit),
                      "dirty": bool(i.dirty)}
-      if i.wallTimeNanos > 1_500_000_000 * 10**9:  # a set clock (after 2017)
+      if i.wallTimeNanos > MIN_WALL_S * 10**9:
         wall_init = (i.wallTimeNanos * 1e-9, mono)
-    elif which == "clocks" and wall_init is None:
+    elif which == "clocks":
       wall = event.clocks.wallTimeNanos
-      if wall > 1_500_000_000 * 10**9:
-        wall_init = (wall * 1e-9, mono)
+      if wall > MIN_WALL_S * 10**9:
+        wall_clock = (wall * 1e-9, mono)  # the last one wins: a corrected clock only gets more right
     elif which == "carParams" and not out["fingerprint"]:
       out["fingerprint"] = str(event.carParams.carFingerprint)
   if t0 is None:
     raise ValueError("empty log")
   out["t0"], out["t1"] = t0, mono
   stats["duration"] = round((mono - t0) * 1e-9, 2)
-  if wall_init is not None:
-    out["wall"] = round(wall_init[0] - (wall_init[1] - t0) * 1e-9, 3)
+  for source, anchor in (("gps", wall_gps), ("clock", wall_clock), ("init", wall_init)):
+    if anchor is not None:
+      out["wall"], out["wall_source"] = round(anchor[0] - (anchor[1] - t0) * 1e-9, 3), source
+      break
   out["engaged"], out["lat"] = engaged.spans, lat.spans
   out["stats"] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in stats.items()}
   return out
