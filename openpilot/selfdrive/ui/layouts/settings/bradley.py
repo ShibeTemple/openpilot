@@ -135,8 +135,20 @@ STATUS_DESCRIPTION = (
   "<li><b>Red, reboot needed:</b> Ghost Mode changed. It is set when the device boots.</li></ul>" +
   "The onroad steering column and lookahead bar change right away.")
 
-LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES)
-PROFILE_NAMES = dict(LATERAL_PROFILES)
+# openpilot 1.0 has its own switch; the Lateral Tune selector shows none of its buttons while that is on
+LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES if key != bradley.OP10)
+PROFILE_NAMES = {key: bradley.PROFILE_LABELS[key] for key in bradley.LATERAL_PROFILES}
+OPENPILOT_10_DESCRIPTION = (
+  "Scarab does the driving, wired as in openpilot 1.0: its planner, lead-car following, gas/brake and steering code, " +
+  "with your CX-30 tune (steer delay 0.335 s, friction 0.33, lat-accel factor 1.45). openpilot has gas and brake " +
+  "at all times; MRCC never takes over." +
+  "<ul><li><b>Gas and brake:</b> the most cautious of Scarab, the lead car ahead and your set speed. Experimental " +
+  "mode makes no difference.</li>" +
+  "<li><b>Not active while on:</b> StarPilot's and Bradley's extras for speed limits, curves, forced stops, close " +
+  "follow and steering assists.</li></ul>" +
+  "Turning it off brings back your Lateral Tune and Longitudinal Control choices."
+)
+_openpilot10_switch: ListItem | None = None
 LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
   "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
@@ -294,13 +306,19 @@ def _toggle_callback(item, key: str, state: bool, restart: bool = True) -> bool:
   return True
 
 
+def _sync_openpilot10_switch() -> None:
+  """Picking a tune or a gas/brake mode can switch the openpilot 1.0 profile off."""
+  if _openpilot10_switch is not None:
+    _openpilot10_switch.action_item.set_state(bradley.load()[bradley.OPENPILOT_10])
+
+
 def _current_long_mode() -> int:
   settings = bradley.load()
   if settings[bradley.MRCC_ONLY]:
     return 2
   if settings[bradley.MRCC_SNG]:
     return 3
-  return 0 if Params().get_bool("BlendedACC") else 1
+  return 0 if Params().get_bool("BlendedACC") and not settings[bradley.OPENPILOT_10] else 1
 
 
 def _long_mode_callback(item, index: int) -> None:
@@ -309,9 +327,12 @@ def _long_mode_callback(item, index: int) -> None:
     bradley.save(bradley.MRCC_SNG, index == 3)
     if index in (0, 1):
       Params().put_bool("BlendedACC", index == 0, block=True)
+    if index == 0:
+      bradley.save(bradley.OPENPILOT_10, False)  # Blended hands the pedals to MRCC
   except OSError:
     cloudlog.exception("bradley menu: failed to save long mode")
   item.action_item.set_selected_button(_current_long_mode())
+  _sync_openpilot10_switch()
   _request_restart()
 
 
@@ -321,12 +342,13 @@ def _lateral_callback(item, index: int) -> None:
   except (OSError, ValueError):
     cloudlog.exception("bradley menu: failed to save lateral profile")
   item.action_item.set_selected_button(_current_lateral_profile())
+  _sync_openpilot10_switch()
   _request_restart()
 
 
 def _current_lateral_profile() -> int:
   current = bradley.load()[bradley.LATERAL_PROFILE]
-  return next(i for i, (key, _) in enumerate(LATERAL_PROFILES) if key == current)
+  return next((i for i, (key, _) in enumerate(LATERAL_PROFILES) if key == current), -1)
 
 
 # ---- comparison table, opened by tapping the menu header -----------------------------------------------------------
@@ -661,12 +683,25 @@ def bradley_menu_items() -> list:
   settings = bradley.load()
   items = [_GuideHeader(), status_item()]
 
+  global _openpilot10_switch
+  rows = {}
+
+  def openpilot10_callback(state: bool) -> None:
+    _toggle_callback(_openpilot10_switch, bradley.OPENPILOT_10, state)
+    rows["mode"].action_item.selected_button = _current_long_mode()
+    rows["lateral"].action_item.selected_button = _current_lateral_profile()  # -1 selects none
+
+  _openpilot10_switch = toggle_item(lambda: tr("openpilot 1.0 Profile"),
+                                    lambda: tr(OPENPILOT_10_DESCRIPTION + RESTART_NOTE), settings[bradley.OPENPILOT_10],
+                                    callback=openpilot10_callback, icon="chffr_wheel.png")
+  items.append(_openpilot10_switch)
+
   mode_holder = {}
   mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),
                               buttons=[lambda m=m: tr(m) for m in LONG_MODES], selected_index=_current_long_mode(),
                               button_width=230, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
                               icon="speed_limit.png")
-  mode_holder["item"] = mode
+  mode_holder["item"] = rows["mode"] = mode
   mode.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
   items.append(mode)
 
@@ -676,7 +711,7 @@ def bradley_menu_items() -> list:
                                  selected_index=_current_lateral_profile(), button_width=190,
                                  callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
                                  icon="chffr_wheel.png")
-  lat_holder["item"] = lateral
+  lat_holder["item"] = rows["lateral"] = lateral
   lateral.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
   items.append(lateral)
 

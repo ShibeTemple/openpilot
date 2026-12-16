@@ -24,7 +24,7 @@ BOOT_KEYS = (bradley.GHOST_MODE,)
 DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY, bradley.MRCC_SNG,
               bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
               bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING)
+              bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING, bradley.OPENPILOT_10)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
 CURRENT, NEXT_DRIVE, RESTART, REBOOT = "current", "next_drive", "restart", "reboot"
@@ -42,6 +42,7 @@ NAMES = {
   bradley.STALK_EXPERIMENTAL: "4 Bars = Experimental",
   bradley.BLENDED_FROGPILOT_STOP: "Blended Stop & Go: mazda-frogpilot",
   bradley.DRIVER_MONITORING: "Driver Monitoring",
+  bradley.OPENPILOT_10: "openpilot 1.0 Profile",
   "long_mode": "Longitudinal Control",
 }
 
@@ -123,7 +124,7 @@ def drive_changes(current: dict, used: dict) -> list[str]:
   changes = []
   for key in (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY,
               bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP):
+              bradley.BLENDED_FROGPILOT_STOP, bradley.OPENPILOT_10):
     if key in used and used[key] != current[key]:
       changes.append(_describe(key, used[key], current[key]))
   if bradley.MRCC_ONLY in used and _long_mode(used) != _long_mode(current):
@@ -185,10 +186,11 @@ def info_line_text(settings: dict, used: dict | None, blended: bool, personality
   'Claude  |  Blended · 27jwong long  |  Relaxed'."""
   run = dict(settings, **(used or {}))
   lat = bradley.PROFILE_LABELS.get(run[bradley.LATERAL_PROFILE], run[bradley.LATERAL_PROFILE])
-  mode = "MRCC" if run[bradley.MRCC_ONLY] else "MRCC S&G" if run[bradley.MRCC_SNG] else ("Blended" if blended else "openpilot")
+  mode = "MRCC" if run[bradley.MRCC_ONLY] else "MRCC S&G" if run[bradley.MRCC_SNG] else ("Blended" if blended and not run.get(bradley.OPENPILOT_10) else "openpilot")
   parts = [lat]
   if mode in ("Blended", "openpilot"):
-    parts.append(f"{mode} · {'27jwong' if run[bradley.GEN2_LONG_TUNE] else 'MoreTore'} long")
+    tune = "openpilot 1.0" if run.get(bradley.OPENPILOT_10) else "27jwong" if run[bradley.GEN2_LONG_TUNE] else "MoreTore"
+    parts.append(f"{mode} · {tune} long")
     follow = [PERSONALITY_NAMES.get(personality, "")]
     if run[bradley.CLOSE_FOLLOW]:
       follow.append("close follow")

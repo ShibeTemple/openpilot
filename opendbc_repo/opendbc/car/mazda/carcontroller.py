@@ -95,7 +95,9 @@ class CarController(CarControllerBase):
     self.acc_filter = FirstOrderFilter(0.0, .1, DT_CTRL, initialized=False)
     self.long_active_last = False
     # the toggle restarts openpilot, so it is read once here
-    self.blended_acc = CP.openpilotLongitudinalControl and Params().get_bool("BlendedACC")
+    from opendbc.car.mazda.bradley import openpilot10_active  # Bradley's menu
+    self.blended_acc = (CP.openpilotLongitudinalControl and Params().get_bool("BlendedACC") and
+                        not openpilot10_active(CP))  # Bradley's menu: openpilot 1.0 never hands the pedals to MRCC
     # Bradley's menu: Blended stops and pull-aways as mazda-frogpilot's Blended does them (BLENDED_FROGPILOT_STOP).
     # 2026-12-09: Blended chimed at a long stop and stayed put, with the comma and the car both asking to go, while
     # mazda-frogpilot pulls away. Its Blended sends MRCC's own ACCEL_CMD at a standstill, HOLD for the first 6 s

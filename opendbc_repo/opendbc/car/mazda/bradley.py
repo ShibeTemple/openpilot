@@ -57,9 +57,14 @@ JWONG, MORETORE, FROGPILOT = "27jwong", "moretore", "frogpilot"
 ADVANCED_FROGPILOT = "advanced_frogpilot"
 # mazda-frogpilot's pipeline and values, adjusted from Bradley's own drives (see LATERAL_PROFILE_VALUES[CLAUDE])
 CLAUDE = "claude"
-LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE)
+# the "openpilot 1.0" profile: Scarab steers and drives the way upstream openpilot 1.0 wires it, with the CX-30's tune.
+# While on, load() reports the profile's lateral tune and openpilot longitudinal; the other stored choices come back
+# when it is switched off. Choosing another lateral tune or gas/brake mode switches it off.
+OPENPILOT_10 = "BradleyOpenpilot10"
+OP10 = "openpilot10"  # its lateral profile: the car values, and its own learned-value slot
+LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE, OP10)
 PROFILE_LABELS = {JWONG: "27jwong", MORETORE: "MoreTore", FROGPILOT: "FrogPilot", ADVANCED_FROGPILOT: "Adv. FP",
-                  CLAUDE: "Claude"}
+                  CLAUDE: "Claude", OP10: "OP 1.0"}
 # gen2_longitudinal.py: PI gains, output shaping and standstill go-delay
 GEN2_LONG_TUNE = "JwongGen2LongTune"
 # MRCC drives longitudinal alone; openpilot steers only. Blended vs openpilot-only stays on BlendedACC.
@@ -124,6 +129,7 @@ DEFAULTS = {
   LOOKAHEAD_BAR: True,
   INFO_LINE: True,
   CAR_BARS: True,
+  OPENPILOT_10: False,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
@@ -154,6 +160,7 @@ LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
 # only value that differs from Adv. FP until a drive on this pipeline says otherwise. The driving model is not a
 # difference: Bradley runs Dark Souls v2 on both branches.
 LATERAL_PROFILE_VALUES[CLAUDE] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_ratio=18.5)
+LATERAL_PROFILE_VALUES[OP10] = LATERAL_PROFILE_VALUES[FROGPILOT]
 # A tune's learned torque and per-speed delays are dropped once when its revision changes
 # (starpilot/lateral/bradley_learned.py); its learned delay (0.36 s by the end of Bradley's last drive) is kept
 PROFILE_REVISIONS = {CLAUDE: 2}
@@ -177,6 +184,15 @@ def settings_path() -> str:
 
 
 def load() -> dict:
+  """The settings in effect."""
+  settings = _stored()
+  if settings[OPENPILOT_10]:
+    settings.update({LATERAL_PROFILE: OP10, MRCC_ONLY: False, MRCC_SNG: False, CLOSE_FOLLOW: False,
+                     STALK_EXPERIMENTAL: False, GEN2_LONG_TUNE: False})
+  return settings
+
+
+def _stored() -> dict:
   settings = dict(DEFAULTS)
   try:
     with open(settings_path()) as f:
@@ -199,17 +215,21 @@ def load() -> dict:
 
 
 def save(key: str, value) -> None:
-  settings = load()
+  settings = _stored()
   if key == LATERAL_PROFILE:
     if value not in LATERAL_PROFILES:
       raise ValueError(f"unknown lateral profile {value!r}")
-    settings[key] = value
+    settings[OPENPILOT_10] = value == OP10
+    if value != OP10:
+      settings[key] = value
   elif key == DRIVER_MONITORING:
     if value not in DM_POLICIES:
       raise ValueError(f"unknown driver monitoring policy {value!r}")
     settings[key] = value
   else:
     settings[key] = bool(value)
+    if value and key in (MRCC_ONLY, MRCC_SNG):
+      settings[OPENPILOT_10] = False  # the profile is openpilot longitudinal
   path = settings_path()
   os.makedirs(os.path.dirname(path), exist_ok=True)
   tmp = path + ".tmp"
@@ -260,6 +280,15 @@ def uses_frogpilot_pipeline(profile: str) -> bool:
 
 
 @cache
+def _openpilot10_selected() -> bool:
+  return bool(load()[OPENPILOT_10])  # read once per process, like the pipeline choice below: a change restarts openpilot
+
+
+def openpilot10_active(cp) -> bool:
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and _openpilot10_selected()
+
+
+@cache
 def _frogpilot_pipeline_selected() -> bool:
   # read once per process, like the torque controller and modeld choose theirs: controlsd asks every frame (100 Hz),
   # and a mid-drive change must not run a mixed pipeline before the restart lands
@@ -304,7 +333,7 @@ def gen2_long_policy_for(cp):
 def _blended_acc() -> bool:
   try:
     from openpilot.common.params import Params
-    return Params().get_bool("BlendedACC")
+    return not _openpilot10_selected() and Params().get_bool("BlendedACC")
   except Exception:
     return True  # 27jwong's behaviour
 

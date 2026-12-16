@@ -23,7 +23,18 @@ def read_selection(params):
   return PlannerSelection(raw != b'0' or not readable, valid, raw)
 
 
+def _openpilot10(params) -> bool:
+  from opendbc.car.mazda import bradley
+  if not bradley.load()[bradley.OPENPILOT_10]:
+    return False
+  from opendbc.car.structs import car
+  from openpilot.cereal import messaging
+  return bradley.openpilot10_active(messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams))
+
+
 def run_selected(params, starpilot_main, *, importer=import_module):
+  if _openpilot10(params):  # Bradley's menu: the profile picks its planner over the saved choice
+    return importer('openpilot.starpilot.bradley.openpilot10.plannerd').main()
   selection = read_selection(params)
   if selection.starpilot:
     return starpilot_main()

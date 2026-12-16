@@ -130,7 +130,7 @@ class StarPilotSettingsAdapterLarge(Widget):
           action.left_button, action.right_button) if button.is_visible)
       elif isinstance(action, MultipleButtonAction):
         choices = tuple(_resolve_value(text) for text in action.buttons)
-        value = choices[action.selected_button]
+        value = choices[action.selected_button] if action.selected_button >= 0 else ""  # Bradley's menu: none selected
       elif isinstance(action, InitialCruiseSpeedControl):
         choices, index = action.display_options()
         value = choices[index]
