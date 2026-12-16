@@ -11,6 +11,7 @@ import pytest
 
 
 SOURCE = Path(__file__).resolve().parents[3] / "selfdrive/modeld/SConscript"
+REPO = Path(__file__).resolve().parents[4]
 EXPECTED_TARGETS = {
   "dmonitoring_model_tinygrad.pkl",
   "driving_warp_1344x760_tinygrad.pkl", "driving_warp_1928x1208_tinygrad.pkl",
@@ -20,6 +21,11 @@ EXPECTED_TARGETS = {
 
 class Returned(Exception):
   pass
+
+
+def single_target_calls(env):
+  """Every node but Scarab's, the only one with two targets."""
+  return [call for call in env.Command.call_args_list if not isinstance(call.args[0], list)]
 
 
 @pytest.fixture
@@ -32,6 +38,7 @@ def graph(monkeypatch, tmp_path):
   helpers.chestnut_present = Mock(return_value=False)
   monkeypatch.setitem(sys.modules, helpers.__name__, helpers)
   monkeypatch.delenv("COMMA_LAPTOP_CROSS_BUILD", raising=False)
+  monkeypatch.delenv("COMPILE_SCARAB", raising=False)
   env = MagicMock()
   build_env = {"ENV": {}}
   env.__getitem__.side_effect = build_env.__getitem__
@@ -41,7 +48,14 @@ def graph(monkeypatch, tmp_path):
     relative = path.removeprefix("#")
     return SimpleNamespace(abspath=str(tmp_path / relative), relpath=relative)
 
-  env.Dir.side_effect = node
+  def directory(path):
+    # Real SCons refuses to make a Dir node for a file, which stops the whole device build.
+    base = REPO if path.startswith("#") else SOURCE.parent  # as SCons resolves it
+    if (base / path.removeprefix("#")).is_file():
+      raise TypeError(f"File {path} found where directory expected.")
+    return node(path)
+
+  env.Dir.side_effect = directory
   for compiler in ("tinygrad_repo", "tinygrad_model_runtime/legacy9d/tinygrad_repo"):
     marker = tmp_path / compiler / "compiler_dependency.py"
     marker.parent.mkdir(parents=True)
@@ -51,7 +65,7 @@ def graph(monkeypatch, tmp_path):
     raise Returned()
 
   def evaluate(arch):
-    scope = {"env": env, "arch": arch, "Import": Mock(), "Return": stop, "Dir": node, "File": node}
+    scope = {"env": env, "arch": arch, "Import": Mock(), "Return": stop, "Dir": directory, "File": node}
     try:
       exec(compile(SOURCE.read_text(), str(SOURCE), "exec"), scope)
     except Returned:
@@ -85,8 +99,9 @@ def test_supported_backend_retains_models_and_camera_warp_graph(graph, monkeypat
   evaluate(arch)
   assert library.call_count == (1 if arch == "aarch64" else 0)
   present.assert_not_called()
-  calls = env.Command.call_args_list
+  calls = single_target_calls(env)
   assert len(calls) == 5
+  assert env.Command.call_count == (6 if arch == "comma_arm64" else 5)
   targets = [Path(call.args[0]).name for call in calls]
   assert set(targets) == EXPECTED_TARGETS
   assert targets[0] == "dmonitoring_model_tinygrad.pkl"
@@ -163,10 +178,22 @@ def test_build_does_not_probe_chestnut_or_regenerate_shipped_big_artifacts(graph
 def test_device_monitoring_nodes_never_recompile_pinned_artifacts(graph):
   evaluate, env, _ = graph
   evaluate("comma_arm64")
-  stock = [call for call in env.Command.call_args_list if Path(call.args[0]).name.startswith(("dm_warp_", "dmonitoring_model_"))]
+  stock = [call for call in single_target_calls(env) if Path(call.args[0]).name.startswith(("dm_warp_", "dmonitoring_model_"))]
   assert len(stock) == 3
-  assert env.Precious.call_count == 3
-  assert env.NoClean.call_count == 3
+  assert env.Precious.call_count == 4  # the three stock artifacts and Scarab
+  assert env.NoClean.call_count == 4
   assert env.AlwaysBuild.call_count == 3
   assert all(callable(call.args[2]) for call in stock)
-  assert all(isinstance(call.args[2], str) for call in env.Command.call_args_list if Path(call.args[0]).name.startswith("driving_warp_"))
+  assert all(isinstance(call.args[2], str) for call in single_target_calls(env) if Path(call.args[0]).name.startswith("driving_warp_"))
+
+
+def test_device_build_compiles_scarab_from_its_onnx(graph):
+  evaluate, env, _ = graph
+  evaluate("comma_arm64")
+  (call,) = [call for call in env.Command.call_args_list if isinstance(call.args[0], list)]
+  targets, dependencies, command = call.args
+  assert [Path(target).name for target in targets] == ["scarab_driving_tinygrad.pkl", "scarab_driving_tinygrad.build.json"]
+  assert any(str(source).endswith("models/driving_supercombo.onnx") for source in dependencies)
+  tokens = shlex.split(command)
+  assert any(token.endswith("scripts/model_compiler.py") for token in tokens)
+  assert tokens[tokens.index("--model") + 1] == "scarab"

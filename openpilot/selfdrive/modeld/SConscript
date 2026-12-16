@@ -97,11 +97,11 @@ if (arch == 'comma_arm64' and not laptop_qcom_import) or os.getenv('COMPILE_SCAR
   scarab_tg_flags = tg_flags if arch == 'comma_arm64' else 'DEV=CPU:CLANG IMAGE=0 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1'
   scarab_cmd = (f'{scarab_tg_flags} {mac_brew_string} PYTHONDONTWRITEBYTECODE=1 '
                 f'TMPDIR="{scarab_tmp}" PYTHONPATH="{Dir("#").abspath}" '
-                f'{taskset}python3 "{Dir("#scripts/model_compiler.py").abspath}" '
+                f'{taskset}python3 "{File("#scripts/model_compiler.py").abspath}" '
                 f'--model scarab --version v16 --input-dir "{Dir("models").abspath}" '
                 f'--output-dir "{Dir("models").abspath}"')
-  scarab_deps = [scarab_onnx, Dir('#scripts/model_compiler.py').abspath,
-                 Dir('#openpilot/starpilot/models/compile.py').abspath, Value(scarab_cmd)]
+  scarab_deps = [scarab_onnx, File('#scripts/model_compiler.py').abspath,
+                 File('#openpilot/starpilot/models/compile.py').abspath, Value(scarab_cmd)]
   if arch == 'comma_arm64':
     scarab_deps = tinygrad_files + scarab_deps
   scarab_node = lenv.Command([scarab_pkl, scarab_receipt], scarab_deps, Action(scarab_cmd, "  [SCARAB] $TARGET"))

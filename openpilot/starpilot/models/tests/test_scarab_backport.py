@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 
 import numpy as np
 
@@ -82,3 +83,19 @@ def test_scarab_four_element_action_slice_parses_cleanly():
                                lat_smooth_seconds=0.0, long_smooth_seconds=0.0)
   assert action.desiredCurvature == np.float32(20.0) / 100.0
   assert abs(action.desiredAcceleration - (-0.8)) < 1e-5
+
+
+def test_scarab_is_hashed_only_when_its_files_change(tmp_path, monkeypatch):
+  shipped = tmp_path / "shipped"
+  pkl, _ = _write_compiled_scarab(shipped, onnx_sha=hashlib.sha256(b"scarab onnx").hexdigest())
+  monkeypatch.setattr(manager, "SHIPPED_MODELS", shipped)
+  monkeypatch.setattr(manager, "SCARAB_ONNX_SHA256", hashlib.sha256(b"scarab onnx").hexdigest())
+  manager._digest_of.cache_clear()
+
+  assert manager.compiled_scarab() is not None
+  assert manager.compiled_scarab() is not None
+  assert manager._digest_of.cache_info().misses == 2  # the ONNX and the compiled model, once each
+
+  pkl.write_bytes(b"c" * pkl.stat().st_size)  # same size, different bytes
+  os.utime(pkl, ns=(0, 0))
+  assert manager.compiled_scarab() is None

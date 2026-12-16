@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 import fcntl
 import hashlib
 import json
@@ -290,6 +291,18 @@ def jetlink_active_big(entries: dict[str, dict], pick: dict | None) -> tuple[str
   return mid, f"{name} · from the Jetlink app" if isinstance(name, str) and name else "Jetlink app's choice"
 
 
+@lru_cache(maxsize=4)
+def _digest_of(path: Path, identity: tuple[int, ...]) -> str:
+  with path.open("rb") as stream:
+    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _cached_digest(path: Path) -> str:
+  """SHA-256, read again only when the file changes: the home screen asks about Scarab every second."""
+  st = path.stat()
+  return _digest_of(path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+
+
 def compiled_scarab() -> tuple[Path, str, int] | None:
   """Return verified locally compiled Scarab artifact (path, sha256, size), or None if absent/invalid."""
   pkl_path = SHIPPED_MODELS / f"{SCARAB_MODEL_ID}_driving_tinygrad.pkl"
@@ -310,12 +323,8 @@ def compiled_scarab() -> tuple[Path, str, int] | None:
       return None
     if pkl_path.stat().st_size != expected_size:
       return None
-    with onnx_path.open("rb") as stream:
-      if hashlib.file_digest(stream, "sha256").hexdigest() != SCARAB_ONNX_SHA256:
-        return None
-    with pkl_path.open("rb") as stream:
-      if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha:
-        return None
+    if _cached_digest(onnx_path) != SCARAB_ONNX_SHA256 or _cached_digest(pkl_path) != expected_sha:
+      return None
     return pkl_path, expected_sha, expected_size
   except (OSError, ValueError, TypeError, KeyError):
     return None
