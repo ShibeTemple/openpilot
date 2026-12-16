@@ -106,6 +106,22 @@ def cx30_drive() -> bool:
   return drive is not None and drive.get("car") == str(bradley.CAR.MAZDA_CX_30)
 
 
+def openpilot10_applied_torque(cp, drive: dict | None = None):
+  """For the developer sidebar: the friction and lat-accel factor the openpilot 1.0 profile's controller steers with,
+  shaped like starpilotLateralState.torqueTuning (which upstream's controls loop does not publish), or None when the
+  running drive is not that profile on this car. Upstream applies learned values only to its own torqued brands, never
+  a Mazda, so these are the tune's own values: locked."""
+  from types import SimpleNamespace
+  drive = running_drive() if drive is None else drive
+  if (not drive or not drive.get(bradley.OPENPILOT_10) or drive.get("car") != str(bradley.CAR.MAZDA_CX_30) or
+      cp is None or cp.carFingerprint != bradley.CAR.MAZDA_CX_30 or cp.lateralTuning.which() != "torque" or
+      bradley.learned_torque_applied(drive)):
+    return None
+  torque = cp.lateralTuning.torque
+  return SimpleNamespace(version=1, friction=float(torque.friction), factor=float(torque.latAccelFactor), learned=False,
+                         manualFriction=True, manualFactor=True)
+
+
 def _long_mode(settings: dict) -> int:
   return 2 if settings.get(bradley.MRCC_ONLY) else 3 if settings.get(bradley.MRCC_SNG) else 0
 
@@ -186,7 +202,8 @@ def info_line_text(settings: dict, used: dict | None, blended: bool, personality
   'Claude  |  Blended · 27jwong long  |  Relaxed'."""
   run = dict(settings, **(used or {}))
   lat = bradley.PROFILE_LABELS.get(run[bradley.LATERAL_PROFILE], run[bradley.LATERAL_PROFILE])
-  mode = "MRCC" if run[bradley.MRCC_ONLY] else "MRCC S&G" if run[bradley.MRCC_SNG] else ("Blended" if blended and not run.get(bradley.OPENPILOT_10) else "openpilot")
+  blended_runs = blended and not run.get(bradley.OPENPILOT_10)  # openpilot 1.0 never hands the pedals to MRCC
+  mode = "MRCC" if run[bradley.MRCC_ONLY] else "MRCC S&G" if run[bradley.MRCC_SNG] else ("Blended" if blended_runs else "openpilot")
   parts = [lat]
   if mode in ("Blended", "openpilot"):
     tune = "openpilot 1.0" if run.get(bradley.OPENPILOT_10) else "27jwong" if run[bradley.GEN2_LONG_TUNE] else "MoreTore"

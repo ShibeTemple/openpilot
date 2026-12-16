@@ -11,6 +11,11 @@ OPENPILOT_10.
 """
 
 
+# upstream torqued's ALLOWED_CARS: the brands whose learned friction and lat-accel factor upstream's controller applies.
+# Not Mazda, so the CX-30 steers with its tune's values here (opendbc/car/mazda/bradley.py learned_torque_applied).
+UPSTREAM_TORQUED_CARS = ('toyota', 'hyundai', 'rivian', 'honda', 'volkswagen')
+
+
 def selected(params, *, block: bool = True) -> bool:
   """The profile is on and this is the car it is for. block=False (processes that also run with the car off) falls back
   to the last car seen instead of waiting for this drive's CarParams."""

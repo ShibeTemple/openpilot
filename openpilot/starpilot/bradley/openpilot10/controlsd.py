@@ -39,7 +39,7 @@ ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 LAT_SMOOTH_SECONDS = 0.0  # upstream modeld's value (this tree's modeld has its own)
 # upstream torqued.ALLOWED_CARS: the cars whose learned torque values upstream applies. Not Mazda: this tree's
 # torqued learns for more cars, so its values are used only where upstream's would be.
-UPSTREAM_TORQUED_CARS = ('toyota', 'hyundai', 'rivian', 'honda', 'volkswagen')
+from openpilot.starpilot.bradley.openpilot10 import UPSTREAM_TORQUED_CARS  # upstream torqued's ALLOWED_CARS
 
 
 class Controls:

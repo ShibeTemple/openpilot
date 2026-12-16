@@ -2,8 +2,9 @@
 
 Seven bubbles in the developer sidebar's style:
   DELAY, FRICTION, LAT ACCEL  the learned value, its tune's baseline, and a bar for how far it moved (±50% at the ends;
-                              green within 10%, yellow 10-25%, red beyond). Adv. FP and Claude show friction and
-                              lat accel as fixed: their controller never applies the learned ones, as on FrogPilot
+                              green within 10%, yellow 10-25%, red beyond). Friction and lat accel show as fixed where
+                              the controller never applies the learned ones: Adv. FP and Claude (as on FrogPilot) and
+                              the openpilot 1.0 profile (upstream applies them to other brands only)
   LATE / OVERSHOOT            this drive's under- and over-steer corrections (starpilot/bradley/steerwatch.py)
   SHARP / TAKEOVER            sudden catch-ups, and times you took the wheel
   CLEAN CURVES                curves with none of the above
@@ -26,7 +27,7 @@ COLUMN_WIDTH = SIDEBAR_WIDTH
 FLASH_S = 2.0
 GREEN, YELLOW, RED = rl.Color(51, 171, 76, 255), rl.Color(218, 175, 40, 255), rl.Color(226, 64, 64, 255)
 GREY, DIM, OUTLINE = rl.Color(120, 120, 120, 255), rl.Color(170, 170, 170, 255), rl.Color(255, 255, 255, 85)
-_cache = {"enabled_t": -10.0, "enabled": False, "live_t": -10.0, "live": None}
+_cache = {"enabled_t": -10.0, "enabled": False, "drive": None, "live_t": -10.0, "live": None}
 
 
 def enabled() -> bool:
@@ -34,9 +35,10 @@ def enabled() -> bool:
   if now - _cache["enabled_t"] >= 1.0:  # the toggle is read live: no restart
     try:
       from openpilot.starpilot.bradley import applied
+      _cache["drive"] = applied.running_drive()  # the settings this drive's processes started with
       _cache["enabled"] = bool(bradley.load()[bradley.STEER_COLUMN]) and applied.cx30_drive()  # the CX-30's tune only
     except Exception:
-      _cache["enabled"] = False
+      _cache["enabled"], _cache["drive"] = False, None
     _cache["enabled_t"] = now
   return _cache["enabled"]
 
@@ -95,8 +97,9 @@ def learned_values(sm) -> dict:
   return out
 
 
-def bubbles(learned: dict, live: dict | None, profile: str) -> list[dict]:
-  """What each bubble shows: label, value, detail, value colour, bar fraction (None = no bar), flash key."""
+def bubbles(learned: dict, live: dict | None, profile: str, drive: dict | None = None) -> list[dict]:
+  """What each bubble shows: label, value, detail, value colour, bar fraction (None = no bar), flash key. drive: the
+  running drive's settings (applied.running_drive()), which decide whether learned friction is applied at all."""
   base = bradley.profile_baseline(profile)
   base_delay = base["steer_actuator_delay"] + 0.2
 
@@ -110,11 +113,14 @@ def bubbles(learned: dict, live: dict | None, profile: str) -> list[dict]:
     return {"label": label, "value": f"{value:{fmt}}", "detail": detail, "color": rl.WHITE,
             "bar": fraction if learned else None}
 
+  run = {**(drive or {}), bradley.LATERAL_PROFILE: profile}
+  fixed_detail = "fixed in OP 1.0" if run.get(bradley.OPENPILOT_10) else "fixed, like FrogPilot"
+
   def fixed_bubble(label, baseline, fmt):
-    return {"label": label, "value": f"{baseline:{fmt}}", "detail": "fixed, like FrogPilot", "color": rl.WHITE, "bar": None}
+    return {"label": label, "value": f"{baseline:{fmt}}", "detail": fixed_detail, "color": rl.WHITE, "bar": None}
 
   out = [learned_bubble("DELAY", learned.get("delay"), base_delay, ".2f", learned.get("delay_learned"))]
-  if bradley.uses_frogpilot_pipeline(profile):  # mazda-frogpilot never applied learned torque on a Mazda
+  if not bradley.learned_torque_applied(run):  # the controller steers with the tune's values
     out += [fixed_bubble("FRICTION", base["friction"], ".3f"), fixed_bubble("LAT ACCEL", base["lat_accel_factor"], ".2f")]
   else:
     out += [
@@ -183,8 +189,9 @@ def render(fonts, x: float, height: float) -> int:
   try:
     from openpilot.selfdrive.ui.ui_state import ui_state
     live = _live()
-    profile = (live or {}).get("profile") or bradley.load()[bradley.LATERAL_PROFILE]
-    items = bubbles(learned_values(ui_state.sm), live, profile)
+    drive = _cache["drive"]
+    profile = (live or {}).get("profile") or (drive or {}).get(bradley.LATERAL_PROFILE) or bradley.load()[bradley.LATERAL_PROFILE]
+    items = bubbles(learned_values(ui_state.sm), live, profile, drive)
   except Exception:
     items = []
   frame = rl.Rectangle(x, 0, COLUMN_WIDTH, height)

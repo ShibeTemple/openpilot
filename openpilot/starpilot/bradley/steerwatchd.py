@@ -49,7 +49,9 @@ def read_live(max_age: float = 3.0) -> dict | None:
     return None
 
 
-def learned_snapshot(sm) -> dict:
+def learned_snapshot(sm, torque_applied: bool = True) -> dict:
+  """torque_applied: whether the drive's controller uses torqued's values at all (bradley.learned_torque_applied); the
+  learner runs either way, so friction and laf are what it learned, and torque_applied says whether they steered."""
   out = {}
   try:
     if sm.seen["lateralDelay"]:
@@ -59,7 +61,7 @@ def learned_snapshot(sm) -> dict:
     if sm.seen["lateralTorqueParameters"]:
       p = sm["lateralTorqueParameters"]
       out.update(friction=round(float(p.frictionCoefficientFiltered), 4), laf=round(float(p.latAccelFactorFiltered), 4),
-                 torque_valid=bool(p.valid), torque_live=bool(p.useParams))
+                 torque_valid=bool(p.valid), torque_live=bool(p.useParams), torque_applied=bool(torque_applied))
     if sm.seen["vehicleParameters"]:
       p = sm["vehicleParameters"]
       out.update(steer_ratio=round(float(p.steerRatio), 3), angle_offset=round(float(p.angleOffsetAverageDeg), 3))
@@ -80,8 +82,6 @@ def _prune(directory: str) -> None:
 
 class Drive:
   def __init__(self, params):
-    from opendbc.car.mazda import bradley
-    from openpilot.starpilot.bradley import applied
     self.params = params
     self.watch = SteerWatch()
     self.started_wall = time.time()  # noqa: TID251 the server shows when the drive started
@@ -203,7 +203,9 @@ def main() -> None:
     if now - last_live >= LIVE_PERIOD:
       last_live = now
       drive.refresh_settings()
-      drive.learned_now = learned_snapshot(sm)
+      from opendbc.car.mazda import bradley
+      drive.learned_now = learned_snapshot(sm, torque_applied=bradley.learned_torque_applied(
+        {bradley.LATERAL_PROFILE: drive.profile, **drive.settings}) if drive.settings else True)
       if not drive.learned_start and drive.learned_now:
         drive.learned_start = dict(drive.learned_now)
       try:

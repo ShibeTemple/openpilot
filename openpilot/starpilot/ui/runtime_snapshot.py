@@ -346,6 +346,7 @@ class RuntimeSnapshotAdapter:
     self._developer_delay = None
     self._developer_delay_key = None
     self._developer_delay_read_ns = None
+    self._bradley_drive, self._bradley_drive_read_ns = None, None
     self._reverse_driver_camera = ReverseDriverCamera()
     self._vision_stop = StopConfirmation(display_only=True)
     self._slc_sign_cache: tuple[int, tuple[int, int], str, SpeedLimitObservation] | None = None
@@ -720,12 +721,19 @@ class RuntimeSnapshotAdapter:
         self._developer_delay = read_delay(params, cp) if cp is not None else None
         self._developer_delay_key, self._developer_delay_read_ns = delay_key, now_ns
       lateral = current_message(sm, 'starpilotLateralState', now_ns, after_frame=after) if started else None
+      applied_torque = getattr(lateral, 'torqueTuning', None)
+      if started and cp is not None and str(cp.carFingerprint) == 'MAZDA_CX_30':  # Bradley's menu: openpilot 1.0
+        if self._bradley_drive_read_ns is None or not 0 <= now_ns - self._bradley_drive_read_ns < 1_000_000_000:
+          from openpilot.starpilot.bradley.applied import running_drive
+          self._bradley_drive, self._bradley_drive_read_ns = running_drive(), now_ns
+        from openpilot.starpilot.bradley.applied import openpilot10_applied_torque
+        applied_torque = openpilot10_applied_torque(cp, self._bradley_drive or {}) or applied_torque
       developer_metrics = self._developer_metrics.observe(
         drive=after if started else None, car=display_car if display_car_valid else None,
         delay=current_message(sm, 'lateralDelay', now_ns, after_frame=after) if started else None,
         torque=current_message(sm, 'lateralTorqueParameters', now_ns, after_frame=after) if started else None,
         parameters=display_message(sm, 'vehicleParameters', now_ns, after_frame=after) if started else None,
-        metric=bool(ui.is_metric), cp=cp, applied=getattr(lateral, 'torqueTuning', None), delay_selection=self._developer_delay)
+        metric=bool(ui.is_metric), cp=cp, applied=applied_torque, delay_selection=self._developer_delay)
     stop_observed_ns = (self._vision_stop.observe_message(
       sm, now_ns=now_ns, now_boot_ns=now_ns + pair[2], drive_id=drive_id, after_frame=after)
       if started and pair is not None else self._vision_stop.observe(None, now_ns=now_ns))

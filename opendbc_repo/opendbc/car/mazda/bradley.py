@@ -333,8 +333,80 @@ def openpilot10_active(cp) -> bool:
 def _frogpilot_pipeline_selected() -> bool:
   # read once per process, like the torque controller and modeld choose theirs: controlsd asks every frame (100 Hz),
   # and a mid-drive change must not run a mixed pipeline before the restart lands
-  settings = load()  # the openpilot 1.0 profile runs upstream's steering code whatever the tune
-  return uses_frogpilot_pipeline(settings[LATERAL_PROFILE]) and not settings[OPENPILOT_10]
+  return runs_frogpilot_pipeline(load())
+
+
+def runs_frogpilot_pipeline(settings: dict) -> bool:
+  """Whether these settings run mazda-frogpilot's lateral pipeline: Adv. FP and Claude, except in the openpilot 1.0
+  profile, which runs upstream's steering code whatever the tune."""
+  return uses_frogpilot_pipeline(settings[LATERAL_PROFILE]) and not settings.get(OPENPILOT_10, False)
+
+
+def learned_torque_applied(settings: dict) -> bool:
+  """Whether the CX-30's steering controller applies torqued's learned friction and lat-accel factor with these
+  settings. mazda-frogpilot's pipeline never did on a Mazda, and upstream openpilot 1.0 applies them only to its own
+  torqued brands, which leave out Mazda (openpilot10.UPSTREAM_TORQUED_CARS): both steer with the tune's values."""
+  return not runs_frogpilot_pipeline(settings) and not settings.get(OPENPILOT_10, False)
+
+
+def _tune_differences(profile: str) -> str:
+  mine, op10 = LATERAL_PROFILE_VALUES.get(profile, {}), LATERAL_PROFILE_VALUES[OP10]
+  out = []
+  for key, label, fmt in (("steer_actuator_delay", "steer delay", "g"), ("friction", "friction", "g"),
+                          ("lat_accel_factor", "lat-accel factor", "g")):
+    if key in mine and mine[key] != op10[key]:
+      out.append(f"{label} {mine[key]:{fmt}} instead of {op10[key]:{fmt}}")
+  if mine.get("torque_curve", op10["torque_curve"]) != op10["torque_curve"]:
+    out.append("its own torque curve")
+  if mine.get("steer_ratio") is not None:
+    out.append(f"steer ratio starting at {mine['steer_ratio']:g}")
+  return ", ".join(out)
+
+
+def openpilot10_notes(settings: dict) -> dict[str, tuple[bool, str]]:
+  """With the openpilot 1.0 profile on: for each of Bradley's settings, whether it makes openpilot 1.0 drive differently
+  from upstream (shown with an asterisk), and a line saying what it does there. Empty with the profile off."""
+  if not settings.get(OPENPILOT_10):
+    return {}
+  notes: dict[str, tuple[bool, str]] = {}
+  profile = settings[LATERAL_PROFILE]
+  if profile != OP10:
+    differences = _tune_differences(profile)
+    notes[LATERAL_PROFILE] = (True, f"openpilot 1.0 steers with the OP 1.0 tune. {PROFILE_LABELS.get(profile, profile)} " +
+                              "gives upstream's steering controller different numbers" +
+                              (f" ({differences})" if differences else "") + ", not measured with openpilot 1.0." +
+                              (" Its FrogPilot steering code does not run here." if uses_frogpilot_pipeline(profile) else ""))
+  else:
+    notes[LATERAL_PROFILE] = (False, "OP 1.0 is the tune measured with openpilot 1.0.")
+  dm = settings[DRIVER_MONITORING]
+  notes[DRIVER_MONITORING] = ((True, f"{DM_LABELS.get(dm, dm)} replaces openpilot 1.0's own driver monitoring " +
+                               "(upstream's policy and timings).") if dm != DM_OP10 else
+                              (False, "OP 1.0 is upstream openpilot 1.0's own monitoring."))
+  notes[TIRE_CORRECTION] = ((True, "every openpilot 1.0 process sees the wheel speed x 1.049; upstream uses the car's " +
+                             "speed as it is. Right only on 27jwong's tire size: on stock tires openpilot 1.0 thinks " +
+                             "you are going about 5% faster than you are.") if settings[TIRE_CORRECTION] else
+                            (False, "off: openpilot 1.0 sees the car's own speed, as upstream does."))
+  no_effect = "no effect while the openpilot 1.0 Profile is on"
+  notes[GEN2_LONG_TUNE] = (False, f"{no_effect}: upstream's own gas/brake controller runs.")
+  notes[CLOSE_FOLLOW] = (False, f"{no_effect}: upstream's planner sets the following gap.")
+  notes[STALK_EXPERIMENTAL] = (False, f"{no_effect}: 4 bars is the longest following distance (Relaxed).")
+  notes[BLENDED_FROGPILOT_STOP] = (False, f"{no_effect}. Blended mode is off in openpilot 1.0 (openpilot keeps gas " +
+                                   "and brake, as upstream does), and this only changes Blended's stops. Safe to " +
+                                   "leave on: it applies again when you go back to Blended.")
+  notes[STOCK_CRUISE_GESTURE] = (False, "does not change how openpilot 1.0 drives: it acts only when you do the " +
+                                 "gesture, and then openpilot, 1.0 included, is out for that stretch.")
+  notes[FOLLOW_FROM_CAR] = (False, "works the way upstream does: upstream also sets the personality from a car's " +
+                            "distance button. openpilot 1.0 follows at 1.45 s in Standard and Relaxed and 1.25 s in " +
+                            "Aggressive (1 bar); the planner takes the lowest of the model's, that follow distance's " +
+                            "and the set speed's acceleration.")
+  display_only = "display only: does not change how openpilot 1.0 drives."
+  for key in (BRADLEY_DISPLAY, CAR_BARS, INFO_LINE):
+    notes[key] = (False, display_only)
+  notes[STEER_COLUMN] = (False, display_only + " Friction and lat-accel factor show as fixed: openpilot 1.0 steers " +
+                         "the CX-30 with the tune's values, not the learned ones.")
+  notes[LOOKAHEAD_BAR] = (False, display_only + " Drawn where openpilot 1.0's model action is read (the delay in use " +
+                          "+ 0.075 s), for every tune.")
+  return notes
 
 
 def advanced_frogpilot_active(cp) -> bool:

@@ -3,6 +3,8 @@
 modeld turns the model's plan into a steering request by reading the plan at the action time: how far ahead the car
 must aim so that, after the steering delay, it is where the plan wants it. StarPilot: learned steer delay + 0.075 s
 (one model frame plus half a frame); Advanced FrogPilot: delay + 0.1 s smoothing + 0.05 s (selfdrive/modeld/modeld.py).
+The openpilot 1.0 profile runs StarPilot's timing for every tune (its modeld never runs FrogPilot's pipeline), so the
+choice follows the running drive's settings, as modeld's does.
 The bar is drawn at the plan's position at that time, across the path's width, with the time beside it. A longer delay
 or a higher speed moves it further out.
 
@@ -27,7 +29,9 @@ def _settings() -> tuple[bool, bool]:
     try:
       settings = bradley.load()
       _cache["enabled"] = bool(settings[bradley.LOOKAHEAD_BAR])
-      _cache["frogpilot"] = bradley.uses_frogpilot_pipeline(settings[bradley.LATERAL_PROFILE])
+      from openpilot.starpilot.bradley import applied
+      drive = applied.running_drive()  # what modeld started with; the menu's settings until a drive starts
+      _cache["frogpilot"] = bradley.runs_frogpilot_pipeline({**settings, **(drive or {})})
     except Exception:
       _cache["enabled"] = False
     _cache["t"] = now

@@ -125,6 +125,9 @@ LIVE_DISPLAY_TOGGLES = (
    "It moves out with speed and with a longer delay."),
 )
 
+OP10_ROW_NAMES = {bradley.LATERAL_PROFILE: "Lateral Tune", bradley.DRIVER_MONITORING: "Driver Monitoring",
+                  **{key: title for key, title, _ in TOGGLES + (DISPLAY_TOGGLE,) + LIVE_DISPLAY_TOGGLES}}
+
 STATUS_DESCRIPTION = (
   "Whether openpilot is running with the settings shown. Bradley's settings are read when openpilot starts, " +
   "not live." +
@@ -226,12 +229,51 @@ DM_DESCRIPTION = (
   "All keep the camera, the red \"disengage\" alert, and the slowdown when a red alert goes unanswered.")
 
 
+_op10_cache = {"t": -10.0, "notes": {}}
+
+
+def _op10_notes() -> dict:
+  """With the openpilot 1.0 profile on: {setting: (differs from openpilot 1.0, what it does there)}."""
+  now = time.monotonic()
+  if now - _op10_cache["t"] >= 0.5:
+    try:
+      _op10_cache["notes"] = bradley.openpilot10_notes(bradley.load())
+    except Exception:
+      _op10_cache["notes"] = {}
+    _op10_cache["t"] = now
+  return _op10_cache["notes"]
+
+
+def _op10_title(key: str, title: str) -> str:
+  """The row's title, with an asterisk while it makes openpilot 1.0 drive differently from upstream."""
+  differs = _op10_notes().get(key, (False, ""))[0]
+  return tr(title) + (" *" if differs else "")
+
+
+def _op10_description(key: str, description: str) -> str:
+  note = _op10_notes().get(key)
+  if note is None:
+    return description
+  differs, text = note
+  head = "* Differs from openpilot 1.0:" if differs else "With openpilot 1.0:"
+  return f"<b>{head}</b> {text}<br><br>" + description
+
+
+def _op10_summary() -> str:
+  differs = [OP10_ROW_NAMES.get(k, k) for k, (d, _) in _op10_notes().items() if d]
+  if not differs:
+    return ""
+  return ("<br><br><b>* Now differs from openpilot 1.0:</b> " + ", ".join(differs) +
+          ". Each is marked with an asterisk; its description says why.")
+
+
 def _dm_callback(item, index: int) -> None:
   try:
     bradley.save(bradley.DRIVER_MONITORING, DM_POLICIES[index][0])
   except (OSError, ValueError):
     cloudlog.exception("bradley menu: failed to save driver monitoring policy")
   item.action_item.set_selected_button(_current_dm_policy())
+  _op10_cache["t"] = -10.0
   _request_restart()
 
 
@@ -371,6 +413,7 @@ def _toggle_callback(item, key: str, state: bool, restart: bool = True) -> bool:
   if restart:
     _request_restart()
   _status_cache["t"] = -10.0
+  _op10_cache["t"] = -10.0
   return True
 
 
@@ -401,6 +444,7 @@ def _long_mode_callback(item, index: int) -> None:
     cloudlog.exception("bradley menu: failed to save long mode")
   item.action_item.set_selected_button(_current_long_mode())
   _sync_openpilot10_switch()
+  _op10_cache["t"] = -10.0
   _request_restart()
 
 
@@ -411,6 +455,7 @@ def _lateral_callback(item, index: int) -> None:
     cloudlog.exception("bradley menu: failed to save lateral profile")
   item.action_item.set_selected_button(_current_lateral_profile())
   _sync_openpilot10_switch()
+  _op10_cache["t"] = -10.0
   _request_restart()
 
 
@@ -759,9 +804,11 @@ def bradley_menu_items() -> list:
     rows["mode"].action_item.selected_button = _current_long_mode()
     rows["lateral"].action_item.selected_button = _current_lateral_profile()
     rows["dm"].action_item.selected_button = _current_dm_policy()
+    _op10_cache["t"] = -10.0
 
   _openpilot10_switch = toggle_item(lambda: tr("openpilot 1.0 Profile"),
-                                    lambda: tr(OPENPILOT_10_DESCRIPTION + RESTART_NOTE), settings[bradley.OPENPILOT_10],
+                                    lambda: tr(OPENPILOT_10_DESCRIPTION + RESTART_NOTE) + _op10_summary(),
+                                    settings[bradley.OPENPILOT_10],
                                     callback=openpilot10_callback, icon="chffr_wheel.png")
   items.append(_openpilot10_switch)
   items.append(scarab_item())
@@ -776,7 +823,8 @@ def bradley_menu_items() -> list:
   items.append(mode)
 
   lat_holder = {}
-  lateral = multiple_button_item(lambda: tr("Lateral Tune"), lambda: tr(LATERAL_DESCRIPTION + RESTART_NOTE),
+  lateral = multiple_button_item(lambda: _op10_title(bradley.LATERAL_PROFILE, "Lateral Tune"),
+                                 lambda: _op10_description(bradley.LATERAL_PROFILE, tr(LATERAL_DESCRIPTION + RESTART_NOTE)),
                                  buttons=[lambda n=n: tr(n) for _, n in LATERAL_PROFILES],
                                  selected_index=_current_lateral_profile(), button_width=190,
                                  callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
@@ -786,7 +834,8 @@ def bradley_menu_items() -> list:
   items.append(lateral)
 
   dm_holder = {}
-  dm = multiple_button_item(lambda: tr("Driver Monitoring"), lambda: tr(DM_DESCRIPTION),
+  dm = multiple_button_item(lambda: _op10_title(bradley.DRIVER_MONITORING, "Driver Monitoring"),
+                            lambda: _op10_description(bradley.DRIVER_MONITORING, tr(DM_DESCRIPTION)),
                             buttons=[lambda n=n: tr(n) for _, n in DM_POLICIES], selected_index=_current_dm_policy(),
                             button_width=230, callback=lambda index, h=dm_holder: _dm_callback(h["item"], index),
                             icon="monitoring.png")
@@ -803,13 +852,15 @@ def bradley_menu_items() -> list:
 
   for key, title, desc in TOGGLES + (DISPLAY_TOGGLE,):
     holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
-    item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d) + tr(RESTART_NOTE), settings[key],
+    item = toggle_item(lambda t=title, k=key: _op10_title(k, t),
+                       lambda d=desc, k=key: _op10_description(k, tr(d) + tr(RESTART_NOTE)), settings[key],
                        callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state), icon="chffr_wheel.png")
     holder["item"] = item
     items.append(item)
   for key, title, desc in LIVE_DISPLAY_TOGGLES:
     holder = {}
-    item = toggle_item(lambda t=title: tr(t), lambda d=desc: tr(d), settings[key],
+    item = toggle_item(lambda t=title, k=key: _op10_title(k, t), lambda d=desc, k=key: _op10_description(k, tr(d)),
+                       settings[key],
                        callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state, restart=False),
                        icon="chffr_wheel.png")
     holder["item"] = item
