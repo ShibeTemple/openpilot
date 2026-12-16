@@ -146,7 +146,9 @@ OPENPILOT_10_DESCRIPTION = (
   "mode makes no difference.</li>" +
   "<li><b>Not active while on:</b> StarPilot's and Bradley's extras for speed limits, curves, forced stops, close " +
   "follow and steering assists.</li></ul>" +
-  "Turning it off brings back your Lateral Tune and Longitudinal Control choices."
+  "Turning it off brings back your Lateral Tune and Longitudinal Control choices. " +
+  "After installing or updating, Scarab is compiled for your comma once, in the background with the car off; " +
+  "until then the bundled Cheddar model drives."
 )
 _openpilot10_switch: ListItem | None = None
 LATERAL_DESCRIPTION = (

@@ -242,6 +242,8 @@ procs = [
   PythonProcess("usage_stats", "openpilot.starpilot.analytics.runtime", always_run, enabled=COMMA_HARDWARE),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
+  # compiles Scarab for this GPU after boot with the car off; never part of the boot build (see its docstring)
+  PythonProcess("scarab_buildd", "openpilot.starpilot.models.scarab_build", only_offroad, enabled=not PC),
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", always_run),
   # Bradley's menu: steering-correction counts while driving, Bradley Connect sync while parked, optional Tailscale
   PythonProcess("bradley_steerwatchd", "openpilot.starpilot.bradley.steerwatchd", only_onroad),
