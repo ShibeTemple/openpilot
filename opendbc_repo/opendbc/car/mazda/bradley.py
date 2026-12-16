@@ -58,9 +58,13 @@ ADVANCED_FROGPILOT = "advanced_frogpilot"
 # mazda-frogpilot's pipeline and values, adjusted from Bradley's own drives (see LATERAL_PROFILE_VALUES[CLAUDE])
 CLAUDE = "claude"
 # the "openpilot 1.0" profile: Scarab steers and drives the way upstream openpilot 1.0 wires it, with the CX-30's tune.
-# While on, load() reports the profile's lateral tune and openpilot longitudinal; the other stored choices come back
-# when it is switched off. Choosing another lateral tune or gas/brake mode switches it off.
+# Switching it on moves the lateral tune to OP 1.0 and driver monitoring to OP 1.0's; either can then be changed and the
+# profile stays on. Switching it off puts back the tune and policy from before, unless they were changed meanwhile.
+# While on, load() reports openpilot longitudinal; choosing an MRCC gas/brake mode switches it off.
 OPENPILOT_10 = "BradleyOpenpilot10"
+# what the switch moved away from, put back when it is switched off; and the version of these rules a file was saved
+# under (files saved before it locked the tune to OP 1.0 while on, so they read as OP 1.0 tune and monitoring)
+TUNE_BEFORE_OP10, DM_BEFORE_OP10, OP10_RULES = "BradleyTuneBeforeOp10", "BradleyDmBeforeOp10", "BradleyOp10Rules"
 OP10 = "openpilot10"  # its lateral profile: the car values, and its own learned-value slot
 LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE, OP10)
 PROFILE_LABELS = {JWONG: "27jwong", MORETORE: "MoreTore", FROGPILOT: "FrogPilot", ADVANCED_FROGPILOT: "Adv. FP",
@@ -107,9 +111,11 @@ LOOKAHEAD_BAR = "BradleyLookaheadBar"
 #   relaxed:   camera alerts at 8 / 13 / 20 s, wheel-touch at 30 / 45 / 60 s, lockout as frogpilot.
 # Every policy keeps the camera, the red "disengage" alert and the slowdown when red goes unanswered.
 DRIVER_MONITORING = "BradleyDriverMonitoring"
-DM_STARPILOT, DM_FROGPILOT, DM_RELAXED = "starpilot", "frogpilot", "relaxed"
-DM_POLICIES = (DM_STARPILOT, DM_FROGPILOT, DM_RELAXED)
-DM_LABELS = {DM_STARPILOT: "StarPilot", DM_FROGPILOT: "FrogPilot", DM_RELAXED: "Relaxed"}
+#   openpilot10: upstream openpilot 1.0's own policy and process (starpilot/bradley/openpilot10/dmonitoringd.py),
+#              always-on sleep detection included. The openpilot 1.0 switch selects it; it can be chosen either way.
+DM_STARPILOT, DM_FROGPILOT, DM_RELAXED, DM_OP10 = "starpilot", "frogpilot", "relaxed", "openpilot10"
+DM_POLICIES = (DM_STARPILOT, DM_FROGPILOT, DM_RELAXED, DM_OP10)
+DM_LABELS = {DM_STARPILOT: "StarPilot", DM_FROGPILOT: "FrogPilot", DM_RELAXED: "Relaxed", DM_OP10: "OP 1.0"}
 
 DEFAULTS = {
   DRIVER_MONITORING: DM_FROGPILOT,
@@ -187,8 +193,8 @@ def load() -> dict:
   """The settings in effect."""
   settings = _stored()
   if settings[OPENPILOT_10]:
-    settings.update({LATERAL_PROFILE: OP10, MRCC_ONLY: False, MRCC_SNG: False, CLOSE_FOLLOW: False,
-                     STALK_EXPERIMENTAL: False, GEN2_LONG_TUNE: False})
+    settings.update({MRCC_ONLY: False, MRCC_SNG: False, CLOSE_FOLLOW: False, STALK_EXPERIMENTAL: False,
+                     GEN2_LONG_TUNE: False})
   return settings
 
 
@@ -207,11 +213,35 @@ def _stored() -> dict:
       elif k == DRIVER_MONITORING:
         if v in DM_POLICIES:
           settings[k] = v
+      elif k == TUNE_BEFORE_OP10:
+        if v in LATERAL_PROFILES:
+          settings[k] = v
+      elif k == DM_BEFORE_OP10:
+        if v in DM_POLICIES:
+          settings[k] = v
       elif k in DEFAULTS:
         settings[k] = bool(v)
+    if settings[OPENPILOT_10] and stored.get(OP10_RULES) != 2:
+      # saved while the switch locked the tune and monitoring: it was driving on both, with their learned values
+      settings[TUNE_BEFORE_OP10], settings[LATERAL_PROFILE] = settings[LATERAL_PROFILE], OP10
+      settings[DM_BEFORE_OP10], settings[DRIVER_MONITORING] = settings[DRIVER_MONITORING], DM_OP10
   except (OSError, ValueError, AttributeError):
     pass
   return settings
+
+
+def _switch_openpilot10(settings: dict, on: bool) -> None:
+  if on == settings[OPENPILOT_10]:
+    return
+  settings[OPENPILOT_10] = on
+  if on:
+    settings[TUNE_BEFORE_OP10], settings[LATERAL_PROFILE] = settings[LATERAL_PROFILE], OP10
+    settings[DM_BEFORE_OP10], settings[DRIVER_MONITORING] = settings[DRIVER_MONITORING], DM_OP10
+  else:  # put back what the switch moved, unless the driver chose something else since
+    if settings[LATERAL_PROFILE] == OP10:
+      settings[LATERAL_PROFILE] = settings.get(TUNE_BEFORE_OP10) or DEFAULTS[LATERAL_PROFILE]
+    if settings[DRIVER_MONITORING] == DM_OP10:
+      settings[DRIVER_MONITORING] = settings.get(DM_BEFORE_OP10) or DEFAULTS[DRIVER_MONITORING]
 
 
 def save(key: str, value) -> None:
@@ -219,17 +249,18 @@ def save(key: str, value) -> None:
   if key == LATERAL_PROFILE:
     if value not in LATERAL_PROFILES:
       raise ValueError(f"unknown lateral profile {value!r}")
-    settings[OPENPILOT_10] = value == OP10
-    if value != OP10:
-      settings[key] = value
+    settings[key] = value  # never switches the openpilot 1.0 profile on or off
   elif key == DRIVER_MONITORING:
     if value not in DM_POLICIES:
       raise ValueError(f"unknown driver monitoring policy {value!r}")
     settings[key] = value
+  elif key == OPENPILOT_10:
+    _switch_openpilot10(settings, bool(value))
   else:
     settings[key] = bool(value)
     if value and key in (MRCC_ONLY, MRCC_SNG):
-      settings[OPENPILOT_10] = False  # the profile is openpilot longitudinal
+      _switch_openpilot10(settings, False)  # the profile is openpilot longitudinal
+  settings[OP10_RULES] = 2
   path = settings_path()
   os.makedirs(os.path.dirname(path), exist_ok=True)
   tmp = path + ".tmp"
@@ -292,7 +323,8 @@ def openpilot10_active(cp) -> bool:
 def _frogpilot_pipeline_selected() -> bool:
   # read once per process, like the torque controller and modeld choose theirs: controlsd asks every frame (100 Hz),
   # and a mid-drive change must not run a mixed pipeline before the restart lands
-  return uses_frogpilot_pipeline(load()[LATERAL_PROFILE])
+  settings = load()  # the openpilot 1.0 profile runs upstream's steering code whatever the tune
+  return uses_frogpilot_pipeline(settings[LATERAL_PROFILE]) and not settings[OPENPILOT_10]
 
 
 def advanced_frogpilot_active(cp) -> bool:

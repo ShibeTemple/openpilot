@@ -35,25 +35,79 @@ def cx30():
   return CarInterface.get_non_essential_params(bradley.CAR.MAZDA_CX_30)
 
 
-def test_switch_overrides_and_restores_the_other_choices():
+def test_switch_moves_tune_and_monitoring_and_puts_them_back():
   bradley.save(bradley.LATERAL_PROFILE, bradley.CLAUDE)
+  bradley.save(bradley.DRIVER_MONITORING, bradley.DM_RELAXED)
   bradley.save(bradley.CLOSE_FOLLOW, True)
   bradley.save(bradley.OPENPILOT_10, True)
   on = bradley.load()
-  assert on[bradley.LATERAL_PROFILE] == bradley.OP10
+  assert (on[bradley.LATERAL_PROFILE], on[bradley.DRIVER_MONITORING]) == (bradley.OP10, bradley.DM_OP10)
   assert not (on[bradley.MRCC_ONLY] or on[bradley.MRCC_SNG] or on[bradley.CLOSE_FOLLOW] or on[bradley.GEN2_LONG_TUNE])
-  bradley.save(bradley.DRIVER_MONITORING, bradley.DM_FROGPILOT)  # saving something else keeps the stored choices
   bradley.save(bradley.OPENPILOT_10, False)
   off = bradley.load()
-  assert off[bradley.LATERAL_PROFILE] == bradley.CLAUDE and off[bradley.CLOSE_FOLLOW] and off[bradley.GEN2_LONG_TUNE]
+  assert (off[bradley.LATERAL_PROFILE], off[bradley.DRIVER_MONITORING]) == (bradley.CLAUDE, bradley.DM_RELAXED)
+  assert off[bradley.CLOSE_FOLLOW] and off[bradley.GEN2_LONG_TUNE]
 
 
-@pytest.mark.parametrize("key, value", [(bradley.LATERAL_PROFILE, bradley.JWONG), (bradley.MRCC_ONLY, True),
-                                        (bradley.MRCC_SNG, True)])
-def test_picking_a_tune_or_mrcc_mode_switches_it_off(key, value):
+def test_tune_and_monitoring_can_change_while_on_and_are_kept_when_switched_off():
+  bradley.save(bradley.LATERAL_PROFILE, bradley.CLAUDE)
   bradley.save(bradley.OPENPILOT_10, True)
-  bradley.save(key, value)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.MORETORE)
+  bradley.save(bradley.DRIVER_MONITORING, bradley.DM_FROGPILOT)
+  on = bradley.load()
+  assert on[bradley.OPENPILOT_10]  # a tune or monitoring change never switches it off
+  assert (on[bradley.LATERAL_PROFILE], on[bradley.DRIVER_MONITORING]) == (bradley.MORETORE, bradley.DM_FROGPILOT)
+  bradley.save(bradley.OPENPILOT_10, False)
+  off = bradley.load()
+  assert (off[bradley.LATERAL_PROFILE], off[bradley.DRIVER_MONITORING]) == (bradley.MORETORE, bradley.DM_FROGPILOT)
+
+
+def test_picking_the_op10_tune_never_switches_the_profile():
+  bradley.save(bradley.LATERAL_PROFILE, bradley.OP10)
   assert not bradley.load()[bradley.OPENPILOT_10]
+
+
+@pytest.mark.parametrize("key", [bradley.MRCC_ONLY, bradley.MRCC_SNG])
+def test_an_mrcc_mode_switches_it_off(key):
+  bradley.save(bradley.LATERAL_PROFILE, bradley.FROGPILOT)
+  bradley.save(bradley.OPENPILOT_10, True)
+  bradley.save(key, True)
+  off = bradley.load()
+  assert not off[bradley.OPENPILOT_10] and off[bradley.LATERAL_PROFILE] == bradley.FROGPILOT
+
+
+def test_an_update_keeps_the_op10_tune_and_its_learned_values(tmp_path):
+  import json
+  from openpilot.starpilot.lateral import bradley_learned
+  # saved by the previous version: switch on, the tune stored underneath, no rules version
+  with open(bradley.settings_path(), "w") as f:
+    json.dump({bradley.OPENPILOT_10: True, bradley.LATERAL_PROFILE: bradley.ADVANCED_FROGPILOT,
+               bradley.DRIVER_MONITORING: bradley.DM_FROGPILOT}, f)
+  now = bradley.load()
+  assert (now[bradley.LATERAL_PROFILE], now[bradley.DRIVER_MONITORING]) == (bradley.OP10, bradley.DM_OP10)
+  # the learned values live under the tune the drives used, which is still OP 1.0: nothing is swapped or reset
+  assert bradley_learned.owner({"owner": bradley.OP10}) == bradley.OP10
+  assert bradley.OP10 not in bradley.PROFILE_REVISIONS
+  assert bradley.LATERAL_PROFILE_VALUES[bradley.OP10] == bradley.LATERAL_PROFILE_VALUES[bradley.FROGPILOT]
+  bradley.save(bradley.CAR_BARS, False)  # any save writes the new rules and keeps the migrated choices
+  assert bradley.load()[bradley.LATERAL_PROFILE] == bradley.OP10
+  bradley.save(bradley.OPENPILOT_10, False)  # and switching off finds what was underneath
+  off = bradley.load()
+  assert (off[bradley.LATERAL_PROFILE], off[bradley.DRIVER_MONITORING]) == (bradley.ADVANCED_FROGPILOT, bradley.DM_FROGPILOT)
+
+
+def test_a_tune_in_the_profile_brings_its_values_but_not_frogpilots_code():
+  bradley.save(bradley.OPENPILOT_10, True)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.MORETORE)
+  select()
+  CP = cx30()
+  assert bradley.openpilot10_active(CP) and CP.steerActuatorDelay == pytest.approx(0.5)
+  bradley.save(bradley.LATERAL_PROFILE, bradley.ADVANCED_FROGPILOT)
+  bradley._frogpilot_pipeline_selected.cache_clear()
+  assert not bradley.advanced_frogpilot_active(cx30())  # upstream's steering code
+  bradley.save(bradley.OPENPILOT_10, False)
+  bradley._frogpilot_pipeline_selected.cache_clear()
+  assert bradley.advanced_frogpilot_active(cx30())
 
 
 def test_cx30_tune():
@@ -187,8 +241,13 @@ def test_menu_switch_and_selectors_agree(monkeypatch):
 
   by_title = {row.title: row for row in menu.bradley_menu_items()}
   switch, mode, lateral = (by_title[t] for t in ("openpilot 1.0 Profile", "Longitudinal Control", "Lateral Tune"))
+  dm = by_title["Driver Monitoring"]
   switch.callback(True)
   assert bradley.load()[bradley.OPENPILOT_10]
-  assert (mode.action_item.selected_button, lateral.action_item.selected_button) == (1, -1)  # openpilot, no tune button
-  lateral.callback(0)
-  assert not bradley.load()[bradley.OPENPILOT_10] and not switch.action_item.get_state()
+  tunes, policies = [key for key, _ in menu.LATERAL_PROFILES], [key for key, _ in menu.DM_POLICIES]
+  assert mode.action_item.selected_button == 1  # openpilot
+  assert lateral.action_item.selected_button == tunes.index(bradley.OP10)
+  assert dm.action_item.selected_button == policies.index(bradley.DM_OP10)
+  lateral.callback(tunes.index(bradley.JWONG))
+  dm.callback(policies.index(bradley.DM_RELAXED))
+  assert bradley.load()[bradley.OPENPILOT_10] and switch.action_item.get_state()  # still on

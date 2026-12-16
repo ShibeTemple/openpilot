@@ -1,8 +1,12 @@
 # From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/controlsd.py: upstream openpilot 1.0's controls
 # loop, run instead of StarPilot's while the openpilot 1.0 profile is on (controlsd.main). Changes: imports of the
-# upstream copies next to it, LAT_SMOOTH_SECONDS and upstream torqued's car list written here, and main() keeps
-# this tree's CPU placement on the comma.
+# upstream copies next to it, LAT_SMOOTH_SECONDS and upstream torqued's car list written here, main() keeps this tree's
+# CPU placement on the comma, and Always On Lateral (marked "not upstream"): with AOL on, steering and gas/brake are
+# allowed exactly as this tree's controlsd allows them under AOL, from selfdrived's AOL state as acknowledged by the
+# panda's safety code, so AOL steers with the car's own safety checks and nothing else added.
 import math
+import os
+import time
 from numbers import Number
 
 from openpilot.cereal import log
@@ -23,6 +27,9 @@ from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurv
 from openpilot.starpilot.bradley.openpilot10.latcontrol_torque import LatControlTorque
 from openpilot.starpilot.bradley.openpilot10.longcontrol import LongControl
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
+from openpilot.starpilot.aol.runtime import current_axis, current_native, refresh_expired_lateral_snapshot
+from openpilot.starpilot.aol.vehicle import allow_lateral_onset
+from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -43,10 +50,13 @@ class Controls:
     cloudlog.info("controlsd got CarParams")
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
+    self.aol = feature_enabled(self.params, self.CP, 'aol', os.environ)  # not upstream: Always On Lateral
+    self.aol_previous_lateral_active = self.aol_refreshed = False
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance'], poll='selfdriveState')
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance'] +
+                                  (['aolAxisState', 'aolSafetyWire'] if self.aol else []), poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
@@ -77,6 +87,10 @@ class Controls:
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
 
   def state_control(self):
+    # not upstream: while AOL steers, an AOL state that expired before this tick is replaced by a fresh one once (as
+    # this tree's controlsd does); it never gains time, and every check below runs on the new one
+    self.aol_refreshed = bool(self.aol and os.getenv('REPLAY') != '1' and self.aol_previous_lateral_active and
+                              refresh_expired_lateral_snapshot(self.sm, now_ns=time.monotonic_ns()))
     CS = self.sm['carState']
 
     # Update VehicleModel
@@ -106,6 +120,8 @@ class Controls:
     CC.latActive = self.sm['selfdriveState'].active and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or self.CP.steerAtStandstill)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
+    if self.aol:  # not upstream: Always On Lateral, gated as this tree's controlsd gates it
+      CC.latActive, CC.longActive = self.aol_active(CS, standstill)
 
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
@@ -153,6 +169,27 @@ class Controls:
         setattr(actuators, p, 0.0)
 
     return CC, lac_log
+
+  def aol_active(self, CS, standstill):
+    """Not upstream: with Always On Lateral on, selfdrived's AOL state decides steering and gas/brake, and only while
+    the panda's safety code has acknowledged the same request (this tree's controlsd, minus its GM-only parts)."""
+    now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
+    axis = current_axis(self.sm, now_ns=now_ns)
+    native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=str(axis.sessionId) if axis is not None else None)
+    acknowledged = axis is not None and native is not None and axis.nativeAcknowledged
+    lat_active = bool(acknowledged and axis.lateralActive and bool(axis.desiredLateral) == bool(native.requestedLateral) and
+                      native.lateralAllowed and not CS.steerFaultTemporary and not CS.steerFaultPermanent and
+                      (not standstill or self.CP.steerAtStandstill))
+    long_active = bool(acknowledged and axis.longitudinalActive and
+                       bool(axis.desiredLongitudinal) == bool(native.requestedLongitudinal) and native.longitudinalAllowed and
+                       self.CP.openpilotLongitudinalControl and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']))
+    if self.aol_refreshed:  # inputs received mid-tick: the CAN state must still be good
+      lat_active = bool(lat_active and CS.canValid and not CS.canTimeout)
+      long_active = False
+    lat_active = allow_lateral_onset(self.CP, requested=lat_active, normal_enabled=bool(self.sm['selfdriveState'].enabled),
+                                     steering_pressed=bool(CS.steeringPressed), previous_active=self.aol_previous_lateral_active)
+    self.aol_previous_lateral_active = lat_active
+    return lat_active, long_active
 
   def publish(self, CC, lac_log):
     CS = self.sm['carState']

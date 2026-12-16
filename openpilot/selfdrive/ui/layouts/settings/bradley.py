@@ -136,19 +136,21 @@ STATUS_DESCRIPTION = (
   "The onroad steering column and lookahead bar change right away.")
 
 # openpilot 1.0 has its own switch; the Lateral Tune selector shows none of its buttons while that is on
-LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES if key != bradley.OP10)
+LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES)
 PROFILE_NAMES = {key: bradley.PROFILE_LABELS[key] for key in bradley.LATERAL_PROFILES}
 OPENPILOT_10_DESCRIPTION = (
   "Scarab drives, running openpilot 1.0's own code with no StarPilot rules added: its controls, planner, " +
-  "lead-car detection, driver monitoring and lane changes. Your CX-30 tune stays (steer delay 0.335 s, friction 0.33, " +
-  "lat-accel factor 1.45), since openpilot 1.0 doesn't support the CX-30. openpilot has gas and brake at all " +
-  "times; MRCC never takes over." +
+  "lead-car detection and lane changes. openpilot has gas and brake at all times; MRCC never takes over." +
   "<ul><li><b>Gas and brake:</b> the most cautious of Scarab, the lead car ahead and your set speed. Experimental " +
   "mode makes no difference.</li>" +
   "<li><b>Lane changes:</b> blinker, then nudge the wheel. No automatic lane changes.</li>" +
-  "<li><b>Driver monitoring:</b> openpilot 1.0's rules, not your monitoring policy choice.</li>" +
+  "<li><b>Lateral Tune and Driver Monitoring:</b> switching this on moves both to <b>OP 1.0</b> (the CX-30 values " +
+  "openpilot 1.0 lacks: steer delay 0.335 s, friction 0.33, lat-accel factor 1.45, and openpilot 1.0's monitoring). " +
+  "You can then pick others and this stays on. A tune brings its values; the steering code stays openpilot 1.0's. " +
+  "Switching this off puts back what you had, unless you changed it.</li>" +
+  "<li><b>Always On Lateral</b> works as in StarPilot, with driver monitoring counting it as engaged.</li>" +
   "<li><b>Not active while on:</b> StarPilot's and Bradley's extras for speed limits, curves, forced stops, close " +
-  "follow, steering assists, Always On Lateral, the model picker and Jetlink.</li></ul>" +
+  "follow, steering assists, the model picker and Jetlink.</li></ul>" +
   "Turning it off brings back StarPilot and all your choices. Takes effect on the next drive. " +
   "After installing or updating, Scarab is compiled for your comma once, in the background with the car off; " +
   "until then the bundled Cheddar model drives."
@@ -157,8 +159,11 @@ _openpilot10_switch: ListItem | None = None
 LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
   "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
-  "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = Adv. FP starting from your car's learned steer ratio." +
-  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP and Claude 0.335 s " +
+  "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = Adv. FP starting from your car's learned steer ratio · " +
+  "<b>OP 1.0</b> = FrogPilot's values with their own learned values, picked by the openpilot 1.0 Profile switch. " +
+  "With that profile on, every tune brings its values to openpilot 1.0's steering code (Adv. FP and Claude without " +
+  "their FrogPilot code)." +
+  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP, Claude and OP 1.0 0.335 s " +
   "(openpilot adds 0.2 s to each)</li>" +
   "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
   "4.687, 0.800, 0.182, none</li>" +
@@ -214,8 +219,10 @@ DM_DESCRIPTION = (
   "<li><b>FrogPilot:</b> mazda-frogpilot's policy. Alerts after 3, 5 and 11 s looking away (15, 24 and 30 s on the " +
   "wheel), no alerts while stopped. Three red alerts or 30 s of red lock you out until the car is turned off; " +
   "nothing carries over.</li>" +
-  "<li><b>Relaxed:</b> alerts after 8, 13 and 20 s looking away (30, 45 and 60 s on the wheel); lockout as FrogPilot.</li></ul>" +
-  "All three keep the camera, the red \"disengage\" alert, and the slowdown when a red alert goes unanswered.")
+  "<li><b>Relaxed:</b> alerts after 8, 13 and 20 s looking away (30, 45 and 60 s on the wheel); lockout as FrogPilot.</li>" +
+  "<li><b>OP 1.0:</b> openpilot 1.0's own monitoring, including sleep detection; 15 sleep warnings in a drive lock " +
+  "openpilot out until the comma restarts. The openpilot 1.0 Profile switch selects it.</li></ul>" +
+  "All keep the camera, the red \"disengage\" alert, and the slowdown when a red alert goes unanswered.")
 
 
 def _dm_callback(item, index: int) -> None:
@@ -367,7 +374,7 @@ def _toggle_callback(item, key: str, state: bool, restart: bool = True) -> bool:
 
 
 def _sync_openpilot10_switch() -> None:
-  """Picking a tune or a gas/brake mode can switch the openpilot 1.0 profile off."""
+  """Picking an MRCC or Blended gas/brake mode switches the openpilot 1.0 profile off."""
   if _openpilot10_switch is not None:
     _openpilot10_switch.action_item.set_state(bradley.load()[bradley.OPENPILOT_10])
 
@@ -749,7 +756,8 @@ def bradley_menu_items() -> list:
   def openpilot10_callback(state: bool) -> None:
     _toggle_callback(_openpilot10_switch, bradley.OPENPILOT_10, state)
     rows["mode"].action_item.selected_button = _current_long_mode()
-    rows["lateral"].action_item.selected_button = _current_lateral_profile()  # -1 selects none
+    rows["lateral"].action_item.selected_button = _current_lateral_profile()
+    rows["dm"].action_item.selected_button = _current_dm_policy()
 
   _openpilot10_switch = toggle_item(lambda: tr("openpilot 1.0 Profile"),
                                     lambda: tr(OPENPILOT_10_DESCRIPTION + RESTART_NOTE), settings[bradley.OPENPILOT_10],
@@ -781,7 +789,7 @@ def bradley_menu_items() -> list:
                             buttons=[lambda n=n: tr(n) for _, n in DM_POLICIES], selected_index=_current_dm_policy(),
                             button_width=230, callback=lambda index, h=dm_holder: _dm_callback(h["item"], index),
                             icon="monitoring.png")
-  dm_holder["item"] = dm
+  dm_holder["item"] = rows["dm"] = dm
   items.append(dm)
 
   learned_view = LearnedTuneView()

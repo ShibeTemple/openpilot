@@ -1,5 +1,6 @@
 """The openpilot 1.0 profile runs upstream openpilot 1.0's own processes, fed this tree's real message schemas."""
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -67,6 +68,7 @@ class FakeSM:
     if 'modelV2' in self.data:  # a running model always sends these
       self.data['modelV2'].meta.disengagePredictions.brakeDisengageProbs = [0.0] * 6
     self.seen = dict.fromkeys(services, True)
+    self.alive = dict.fromkeys(services, True)
     self.recv_frame = dict.fromkeys(services, 0)
     self.valid = dict.fromkeys(services, True)
     self.updated = dict.fromkeys(services, True)
@@ -110,19 +112,22 @@ def test_selected_only_for_the_cx30_with_the_switch_on():
   assert not openpilot10.selected(FakeParams(other.to_bytes()))
 
 
-def test_monitoring_falls_back_to_the_last_car_with_the_car_off(monkeypatch):
-  select()
-  import openpilot.starpilot.schema_cache as schema_cache
-  monkeypatch.setattr(schema_cache, "get_cache", lambda params, key: cx30().to_bytes() if key == "CarParamsPersistent" else None)
-  assert openpilot10.selected(FakeParams(None), block=False)
-  monkeypatch.setattr(schema_cache, "get_cache", lambda params, key: None)
-  assert not openpilot10.selected(FakeParams(None), block=False)  # no car seen yet: StarPilot's
+@pytest.mark.parametrize("policy", [bradley.DM_OP10, bradley.DM_FROGPILOT, bradley.DM_STARPILOT, bradley.DM_RELAXED])
+@pytest.mark.parametrize("profile", [True, False])
+def test_monitoring_follows_the_monitoring_choice_in_either_mode(monkeypatch, policy, profile):
+  from openpilot.selfdrive.monitoring import dmonitoringd
+  bradley.save(bradley.OPENPILOT_10, profile)
+  bradley.save(bradley.DRIVER_MONITORING, policy)
+  ran = []
+  monkeypatch.setattr(up_dmonitoringd, "main", lambda: ran.append("upstream"))
+  monkeypatch.setattr(dmonitoringd, "dmonitoringd_thread", lambda: ran.append("starpilot"))
+  dmonitoringd.main()
+  assert ran == (["upstream"] if policy == bradley.DM_OP10 else ["starpilot"])
 
 
 @pytest.mark.parametrize("module, upstream_module", [
   ("openpilot.selfdrive.controls.controlsd", "openpilot.starpilot.bradley.openpilot10.controlsd"),
   ("openpilot.selfdrive.controls.radard", "openpilot.starpilot.bradley.openpilot10.radard"),
-  ("openpilot.selfdrive.monitoring.dmonitoringd", "openpilot.starpilot.bradley.openpilot10.dmonitoringd"),
 ])
 @pytest.mark.parametrize("on", [True, False])
 def test_process_runs_upstreams_main_only_in_the_profile(monkeypatch, module, upstream_module, on):
@@ -161,7 +166,12 @@ def test_copies_keep_every_upstream_line_that_decides_anything(ours, theirs):
   # the documented changes: imports, main()'s placement, and the four fields this cereal lacks
   allowed = ("import ", "from ", "#!", "config_realtime_process", "if __name__", "main()", "dm.lockoutUntilRestart",
              "if self.lockout_active and not dm.lockoutUntilRestart", "dm.sleepAlert1Count", "dm.visionPolicyState.alwaysOnSleep",
-             "if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams:")
+             "if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams:",
+             # Always On Lateral: the subscriptions, and the monitoring step's engaged input
+             "'driverMonitoringState', 'onroadEvents', 'driverAssistance'], poll='selfdriveState')",
+             "def run_step(self, sm, demo=False):", "enabled = sm['selfdriveState'].enabled",
+             ("sm = messaging.SubMaster(['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2'], " +
+              "poll='driverStateV2')"), "valid = sm.all_checks()", "DM.run_step(sm, demo=demo_mode)")
   missing = [line for line in theirs_src.splitlines() if line.strip() and line.rstrip() not in our_lines
              and not line.strip().startswith(allowed)]
   assert missing == []
@@ -169,7 +179,8 @@ def test_copies_keep_every_upstream_line_that_decides_anything(ours, theirs):
 
 # --- controlsd: upstream's loop, end to end on the CX-30
 
-def make_controls(monkeypatch):
+def make_controls(monkeypatch, *, aol=False):
+  monkeypatch.setattr(up_controlsd, "feature_enabled", lambda params, cp, feature, env, **kw: aol and feature == "aol")
   select()
   CP = cx30()
   monkeypatch.setattr(up_controlsd, "Params", lambda: FakeParams(CP.to_bytes()))
@@ -266,14 +277,26 @@ def test_monitoring_policy_runs_and_publishes(monkeypatch):
   assert not dm.lockout and dm.alertLevel is not None
 
 
-def test_monitoring_process_publishes_with_this_trees_cereal(monkeypatch):
+@pytest.mark.parametrize("aol", [False, True])
+def test_monitoring_process_publishes_with_this_trees_cereal(monkeypatch, aol):
   monkeypatch.setattr(up_dmonitoringd, "config_realtime_process", lambda *a: None)
   monkeypatch.setattr(up_dmonitoringd, "Params", FakeParams)
+  monkeypatch.setattr(up_dmonitoringd, "feature_requested", lambda params, feature: aol and feature == "aol")
+  monkeypatch.setattr(up_dmonitoringd, "monitoring_lateral_engaged", lambda sm, now_ns: True)
+  steps = []
+  real_step = DriverMonitoring.run_step
+  monkeypatch.setattr(DriverMonitoring, "run_step", lambda self, sm, demo=False, aol_lateral_engaged=False:
+                      steps.append(aol_lateral_engaged) or real_step(self, sm, demo, aol_lateral_engaged))
   pm = FakePM(['driverMonitoringState'])
   monkeypatch.setattr(up_dmonitoringd.messaging, "PubMaster", lambda services: pm)
   frames = iter(range(3))
+  subscribed = []
 
   class SM(FakeSM):
+    def __init__(self, services, *args, **kwargs):
+      subscribed.extend(services)
+      super().__init__(services, *args, **kwargs)
+
     def update(self, timeout=0):
       if next(frames, None) is None:
         raise StopIteration
@@ -281,6 +304,7 @@ def test_monitoring_process_publishes_with_this_trees_cereal(monkeypatch):
   with pytest.raises(StopIteration):
     up_dmonitoringd.dmonitoringd_thread()
   assert 'driverMonitoringState' in pm.sent
+  assert ('aolAxisState' in subscribed) == aol and steps and all(step == aol for step in steps)
 
 
 # --- modeld: lane changes as upstream
@@ -312,3 +336,47 @@ def test_action_timing_is_upstreams():
   from openpilot.selfdrive.modeld import constants, modeld
   # upstream modeld: LAT_SMOOTH_SECONDS 0.0, LONG_SMOOTH_SECONDS 0.3
   assert (constants.LAT_SMOOTH_SECONDS, modeld.LONG_SMOOTH_SECONDS, up_controlsd.LAT_SMOOTH_SECONDS) == (0.0, 0.3, 0.0)
+
+
+# --- Always On Lateral in the profile
+
+def aol_controls(monkeypatch, *, lateral=True, native_lateral=True, allowed=True, longitudinal=False):
+  controls = make_controls(monkeypatch, aol=True)
+  assert controls.aol and 'aolAxisState' in controls.sm.data
+  axis = SimpleNamespace(sessionId="s1", nativeAcknowledged=True, lateralActive=lateral, desiredLateral=lateral,
+                         longitudinalActive=longitudinal, desiredLongitudinal=longitudinal)
+  native = SimpleNamespace(requestedLateral=native_lateral, lateralAllowed=allowed, requestedLongitudinal=longitudinal,
+                           longitudinalAllowed=True)
+  monkeypatch.setattr(up_controlsd, "current_axis", lambda sm, now_ns: axis)
+  monkeypatch.setattr(up_controlsd, "current_native", lambda sm, CP, now_ns, axis_session_id=None: native)
+  return controls
+
+
+def test_aol_steers_with_cruise_off(monkeypatch):
+  sent = drive(aol_controls(monkeypatch), active=False)  # selfdrived not engaged: AOL alone
+  CC = sent['carControl'].carControl
+  assert CC.latActive and not CC.longActive and CC.actuators.torque != 0
+
+
+@pytest.mark.parametrize("kw", [{"native_lateral": False}, {"allowed": False}, {"lateral": False}])
+def test_aol_needs_the_pandas_agreement(monkeypatch, kw):
+  sent = drive(aol_controls(monkeypatch, **kw), active=False)
+  assert not sent['carControl'].carControl.latActive
+
+
+def test_without_aol_upstreams_engagement_rule_is_untouched(monkeypatch):
+  controls = make_controls(monkeypatch)
+  assert not controls.aol
+  assert not drive(controls, active=False)['carControl'].carControl.latActive
+
+
+def test_monitoring_counts_aol_steering_as_engaged(monkeypatch):
+  seen = []
+  DM = DriverMonitoring(rhd_saved=False, always_on=False)
+  monkeypatch.setattr(DM, "_update_events", lambda driver_engaged, op_engaged, lowspeed, wrong_gear: seen.append(op_engaged))
+  sm = FakeSM(['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2'])
+  sm['carState'] = car.CarState.new_message(vEgo=20.0, gearShifter=car.CarState.GearShifter.drive)
+  sm['extrinsicsCalibration'] = log.ExtrinsicsCalibration.new_message(rpyCalib=[0.0, 0.0, 0.0])
+  DM.run_step(sm)
+  DM.run_step(sm, aol_lateral_engaged=True)
+  assert seen == [False, True]

@@ -1,6 +1,7 @@
-# From commaai/openpilot 64dce15d2592, openpilot/selfdrive/monitoring/policy.py. Unchanged except get_state_packet,
-# which leaves out the four fields this tree's cereal does not have (lockoutUntilRestart, sleepAlert1Count,
-# visionPolicyState.alwaysOnSleep). They only feed upstream's own alerts; the lockout itself is in dm.lockout.
+# From commaai/openpilot 64dce15d2592, openpilot/selfdrive/monitoring/policy.py. Two changes. run_step takes Always On
+# Lateral (AOL steering counts as engaged, as in this tree's policy). get_state_packet leaves out the four fields this
+# tree's cereal does not have (lockoutUntilRestart, sleepAlert1Count, visionPolicyState.alwaysOnSleep); they only feed
+# upstream's own alerts, and the lockout itself is in dm.lockout.
 from collections import defaultdict
 from math import atan2, radians
 import numpy as np
@@ -495,7 +496,7 @@ class DriverMonitoring:
     dm.wheeltouchPolicyState.driverInteracting = self.driver_interacting
     return dat
 
-  def run_step(self, sm, demo=False):
+  def run_step(self, sm, demo=False, aol_lateral_engaged=False):
     if demo:
       car_speed = 30
       enabled = True
@@ -507,7 +508,7 @@ class DriverMonitoring:
       rpyCalib = [0., 0., 0.]
     else:
       car_speed = sm['carState'].vEgo
-      enabled = sm['selfdriveState'].enabled
+      enabled = sm['selfdriveState'].enabled or aol_lateral_engaged  # not upstream: Always On Lateral steering
       wrong_gear = sm['carState'].gearShifter not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
       lowspeed = car_speed < self.settings._ALERT_MIN_SPEED
       driver_engaged = sm['carState'].steeringPressed or sm['carState'].gasPressed
