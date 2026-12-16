@@ -166,7 +166,12 @@ LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
 # only value that differs from Adv. FP until a drive on this pipeline says otherwise. The driving model is not a
 # difference: Bradley runs Dark Souls v2 on both branches.
 LATERAL_PROFILE_VALUES[CLAUDE] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_ratio=18.5)
-LATERAL_PROFILE_VALUES[OP10] = LATERAL_PROFILE_VALUES[FROGPILOT]
+# OP 1.0: FrogPilot's values, steer delay 0.37 s. From a 31-minute drive on the profile (2026-12-16): torque sent
+# turned into lateral acceleration after 0.37-0.39 s, and lagd's partial estimate was 0.569 - 0.2 = 0.369 s. Friction
+# and lat-accel factor stay FrogPilot's on purpose: torqued restores its learned values only while those two are
+# unchanged (get_restore_key), and the drive's feedforward fit agreed with 1.45 and torqued's learned friction (0.20)
+# is the one in use. A new delay drops only lagd's saved state, which had not finished (2% at the time).
+LATERAL_PROFILE_VALUES[OP10] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_actuator_delay=0.37)
 # A tune's learned torque and per-speed delays are dropped once when its revision changes
 # (starpilot/lateral/bradley_learned.py); its learned delay (0.36 s by the end of Bradley's last drive) is kept
 PROFILE_REVISIONS = {CLAUDE: 2}

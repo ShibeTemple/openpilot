@@ -88,7 +88,12 @@ def test_an_update_keeps_the_op10_tune_and_its_learned_values(tmp_path):
   # the learned values live under the tune the drives used, which is still OP 1.0: nothing is swapped or reset
   assert bradley_learned.owner({"owner": bradley.OP10}) == bradley.OP10
   assert bradley.OP10 not in bradley.PROFILE_REVISIONS
-  assert bradley.LATERAL_PROFILE_VALUES[bradley.OP10] == bradley.LATERAL_PROFILE_VALUES[bradley.FROGPILOT]
+  # torqued keeps its learned friction and lat-accel factor only while the tune's two values are unchanged
+  op10, frogpilot = bradley.LATERAL_PROFILE_VALUES[bradley.OP10], bradley.LATERAL_PROFILE_VALUES[bradley.FROGPILOT]
+  assert (op10["friction"], op10["lat_accel_factor"]) == (frogpilot["friction"], frogpilot["lat_accel_factor"]) == (0.33, 1.45)
+  assert {k: v for k, v in op10.items() if k != "steer_actuator_delay"} == \
+         {k: v for k, v in frogpilot.items() if k != "steer_actuator_delay"}
+  assert op10["steer_actuator_delay"] == 0.37
   bradley.save(bradley.CAR_BARS, False)  # any save writes the new rules and keeps the migrated choices
   assert bradley.load()[bradley.LATERAL_PROFILE] == bradley.OP10
   bradley.save(bradley.OPENPILOT_10, False)  # and switching off finds what was underneath
@@ -114,7 +119,7 @@ def test_cx30_tune():
   select()
   CP = cx30()
   torque = CP.lateralTuning.torque
-  assert (CP.steerActuatorDelay, torque.latAccelFactor, torque.friction) == pytest.approx((0.335, 1.45, 0.33))
+  assert (CP.steerActuatorDelay, torque.latAccelFactor, torque.friction) == pytest.approx((0.37, 1.45, 0.33))
   assert CP.centerToFront / CP.wheelbase == pytest.approx(0.41)
   assert bradley.openpilot10_active(CP)
   assert not bradley.openpilot10_active(SimpleNamespace(carFingerprint="MAZDA_3_2019"))

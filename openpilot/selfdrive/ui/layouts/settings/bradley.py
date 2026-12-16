@@ -160,10 +160,11 @@ LATERAL_DESCRIPTION = (
   "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
   "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
   "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = Adv. FP starting from your car's learned steer ratio · " +
-  "<b>OP 1.0</b> = FrogPilot's values with their own learned values, picked by the openpilot 1.0 Profile switch. " +
+  "<b>OP 1.0</b> = FrogPilot's values with a steer delay measured on the profile, and their own learned values; " +
+  "picked by the openpilot 1.0 Profile switch. " +
   "With that profile on, every tune brings its values to openpilot 1.0's steering code (Adv. FP and Claude without " +
   "their FrogPilot code)." +
-  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP, Claude and OP 1.0 0.335 s " +
+  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP and Claude 0.335 s · OP 1.0 0.37 s " +
   "(openpilot adds 0.2 s to each)</li>" +
   "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
   "4.687, 0.800, 0.182, none</li>" +
