@@ -1,5 +1,7 @@
 # From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py
-# Runs on this tree's compiled solver: its import path, and slack penalties at the terminal stage too.
+# Runs on this tree's compiled solver, which adds a soft constraint at the terminal stage that upstream removed in 2022
+# (aa549592f7). reset() moves that constraint's lower bound out of reach, so it never binds and the problem solved is
+# upstream's. The one difference left is the solver's QP iteration cap, compiled in: 10 here, 20 upstream.
 import os
 import time
 import numpy as np
@@ -47,6 +49,7 @@ ACADOS_SOLVER_TYPE = 'SQP_RTI'
 # Fewer timestamps don't hurt performance and lead to
 # much better convergence of the MPC with low iterations
 N = 12
+TERMINAL_CONSTRAINT_OFF = -1e4  # as far below as upstream's upper bounds (1e4) are above
 MAX_T = 10.0
 T_IDXS_LST = [index_function(idx, max_val=MAX_T, max_idx=N) for idx in range(N+1)]
 
@@ -224,6 +227,8 @@ class LongitudinalMpc:
 
   def reset(self):
     self.solver.reset()
+    # this tree's solver only: switch off its terminal-stage constraint (see the top of this file)
+    self.solver.constraints_set(N, "lh", np.full(CONSTR_DIM, TERMINAL_CONSTRAINT_OFF))
 
     self.x_sol = np.zeros((N+1, X_DIM))
     self.u_sol = np.zeros((N, 1))
@@ -262,8 +267,9 @@ class LongitudinalMpc:
 
     # Set L2 slack cost on lower bound constraints
     Zl = np.array(constraint_cost_weights)
-    for i in range(N+1):  # this tree's shared solver also constrains the last stage
+    for i in range(N):
       self.solver.cost_set(i, 'Zl', Zl)
+    self.solver.cost_set(N, 'Zl', Zl)  # this tree's solver only: keeps the switched-off terminal slack at 0
 
   def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
     jerk_factor = get_jerk_factor(personality)

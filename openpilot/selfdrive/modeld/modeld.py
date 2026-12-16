@@ -312,12 +312,21 @@ def main(demo=False):
   receipt_owner = ModelReceiptOwner(report=lambda reason: cloudlog.warning("modeld load identity unavailable: %s", reason))
   receipt_owner.start()
 
+  # Bradley's menu: the openpilot 1.0 profile drives Scarab alone, with upstream's action timing and lane changes
+  from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
+  openpilot10 = not demo and openpilot10_selected(Params())
   from openpilot.starpilot.models.manager import resolve_runtime, requested_runtime_id
   # a Jetson, PC or phone on the port looks like a chestnut to cable_connected(): the cable counts with Jetlink off only
-  chestnut_available = chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected())
+  chestnut_available = not openpilot10 and (
+    chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected()))
   recovery_small_only = os.getenv("STARPILOT_MODELD_RECOVERY_SMALL_ONLY") == "1"
-  selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
-  requested_model_id = requested_runtime_id(chestnut_available)
+  if openpilot10:
+    from openpilot.starpilot.models.manager import resolve_openpilot10_runtime
+    selection = resolve_openpilot10_runtime()
+    requested_model_id = selection.small_id
+  else:
+    selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
+    requested_model_id = requested_runtime_id(chestnut_available)
   from openpilot.starpilot.models.laboratory import freeze_request
   from openpilot.starpilot.models.laboratory_runner import LaboratoryPair, load_laboratory_pair
   from openpilot.starpilot.models.runtime_bridge.runtime import bind_laboratory_request
@@ -471,7 +480,7 @@ def main(demo=False):
   HOOKS = jetlink_adapter.hooks()
   jetlink_model = None
   # before going realtime: the GPU thread it starts would inherit SCHED_FIFO 54 on core 7
-  if HOOKS.prepare(CHESTNUT or recovery_small_only):
+  if not openpilot10 and HOOKS.prepare(CHESTNUT or recovery_small_only):
     # the joining model drives as small_model until the big model is ready
     model = HOOKS.attach(model, small_model, vipc_client_main.width, vipc_client_main.height)
     jetlink_model = model if model is not small_model else None
@@ -520,7 +529,11 @@ def main(demo=False):
   runtime_lane_policy = session_policy(saved_lane_policy, auto_vehicle_capable)
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
-  DH = DesireHelper(runtime_lane_policy)
+  if openpilot10:
+    from openpilot.starpilot.bradley.openpilot10.desire_helper import UpstreamDesireHelper
+    DH = UpstreamDesireHelper()
+  else:
+    DH = DesireHelper(runtime_lane_policy)
   navigation_turn = TurnIntent(params, CP)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0

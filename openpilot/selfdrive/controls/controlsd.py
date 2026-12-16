@@ -162,10 +162,6 @@ class Controls:
     self.calibrated_pose: Pose | None = None
 
     self.LoC = LongControl(self.CP, startup_preferences=self.vehicle_startup_preferences)
-    from opendbc.car.mazda.bradley import openpilot10_active  # Bradley's menu
-    if openpilot10_active(self.CP):  # Bradley's menu: upstream openpilot 1.0's gas/brake controller
-      from openpilot.starpilot.bradley.openpilot10.longcontrol import LongControl as OpenpilotLongControl
-      self.LoC = OpenpilotLongControl(self.CP)
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     self.LaC = create_lateral_controller(
@@ -963,6 +959,10 @@ class Controls:
 
 
 def main():
+  from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
+  if openpilot10_selected(Params()):  # Bradley's menu: the openpilot 1.0 profile runs upstream's controls loop instead
+    from openpilot.starpilot.bradley.openpilot10.controlsd import main as openpilot10_main
+    return openpilot10_main()
   config_realtime_process(4, Priority.CTRL_HIGH)
   controls = Controls()
   if HARDWARE.get_device_type() in ("tici", "tizi", "mici"):

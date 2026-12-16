@@ -377,6 +377,22 @@ def randomize_next_start(chestnut_available: bool, *, root: Path = ROOT, chooser
     return prefs
 
 
+def resolve_openpilot10_runtime(root: Path = ROOT) -> RuntimeSelection:
+  """The openpilot 1.0 profile drives Scarab and nothing else: no saved choice, randomizer, Laboratory or big model.
+  Cheddar drives only until Scarab has been compiled for this comma (scarab_build), and modeld falls back to it as usual
+  if Scarab will not load."""
+  entries = catalog(root)
+  scarab = compiled_scarab()
+  if scarab is not None:
+    path, sha, _ = scarab
+    return RuntimeSelection(SCARAB_MODEL_ID, path, entries[SCARAB_MODEL_ID]["version"], "", None, "current", False, sha, None)
+  path = shipped_default()
+  if path is None:
+    raise ModelError("Shipped Cheddar is missing or corrupt; reinstall the validated model package")
+  return RuntimeSelection(DEFAULT_SMALL, path, entries[DEFAULT_SMALL]["version"], "", None, "current", False,
+                          DEFAULT_SMALL_SHA256, None)
+
+
 def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: bool = False) -> RuntimeSelection:
   scarab = compiled_scarab()
   if scarab is not None:

@@ -224,7 +224,7 @@ def controlsd_curvature(controls, CS, CC, model_v2, lp, previous_curvature: floa
 
   Returns StarPilot's own result untouched unless Advanced FrogPilot is active.
   """
-  if not (active(controls.CP) or _openpilot10(controls.CP)):  # upstream's curvature path is the same as FrogPilot's
+  if not active(controls.CP):
     return controls.desired_curvature, curvature_limited
   from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
   controls.lane_centering_applied = 0.0
@@ -232,13 +232,10 @@ def controlsd_curvature(controls, CS, CC, model_v2, lp, previous_curvature: floa
   return clip_curvature(CS.vEgo, previous_curvature, new_desired_curvature, lp.roll)
 
 
-def _openpilot10(CP) -> bool:
+def _openpilot10(CP) -> bool:  # lagd only: the profile runs upstream's own controlsd (openpilot10/controlsd.py)
   from opendbc.car.mazda.bradley import openpilot10_active
   return openpilot10_active(CP)
 
 
 def create(owner, CP, dt):
-  if _openpilot10(CP):
-    from openpilot.starpilot.bradley.openpilot10.latcontrol_torque import LatControlTorque
-    return LatControlTorque(owner, CP, dt)
   return TorqueController(owner, CP, dt) if active(CP) else None

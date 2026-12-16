@@ -6,11 +6,9 @@ import pytest
 from opendbc.car.mazda import bradley
 from opendbc.car.mazda.interface import CarInterface
 from opendbc.car.structs import car
-from opendbc.car.vehicle_model import VehicleModel
 from openpilot.cereal import log, messaging
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.bradley.openpilot10 import longcontrol, planner
-from openpilot.starpilot.bradley.openpilot10.latcontrol_torque import LatControlTorque as OpenpilotTorque
 from openpilot.starpilot.lateral import bradley_frogpilot
 from openpilot.starpilot.longitudinal import planner_selection
 
@@ -69,24 +67,19 @@ def test_cx30_tune():
   assert not bradley._blended_acc()  # MRCC never gets the pedals
 
 
-def test_steering_is_upstreams_controller_on_upstreams_curvature():
+def test_starpilots_controls_carry_no_profile_hooks():
+  # the profile runs upstream's own controlsd (test_openpilot10_upstream), so StarPilot's is left as it was
   select()
-  CP = cx30().as_reader()  # as controlsd reads it
+  CP = cx30().as_reader()
   from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
-  CI = CarInterface(CP)
-  LaC = LatControlTorque(CP, CI, DT_CTRL)
-  assert isinstance(LaC.bradley_frogpilot, OpenpilotTorque)
-  CS = car.CarState.new_message(vEgo=20.0)
-  VM = VehicleModel(CP)
-  params = SimpleNamespace(angleOffsetDeg=0.0, roll=0.0)
-  for _ in range(50):
-    torque, _, pid_log = LaC.update(True, CS, VM, params, False, 0.002, False, 0.4)
-  assert pid_log.active and torque < 0  # a left curve request, negative = left torque in this convention
+  LaC = LatControlTorque(CP, CarInterface(CP), DT_CTRL)
+  assert LaC.bradley_frogpilot is None
   controls = SimpleNamespace(CP=CP, curvature=0.0, desired_curvature=0.009, lane_centering_applied=1.0)
   model = SimpleNamespace(action=SimpleNamespace(desiredCurvature=0.001))
+  CS = car.CarState.new_message(vEgo=20.0)
   curvature, _ = bradley_frogpilot.controlsd_curvature(controls, CS, SimpleNamespace(latActive=True), model,
-                                                       params, 0.001, False)
-  assert curvature == pytest.approx(0.001)  # StarPilot's own 0.009 is replaced
+                                                       SimpleNamespace(roll=0.0), 0.001, False)
+  assert curvature == pytest.approx(0.009)
 
 
 @pytest.mark.parametrize("mean, estimated, published", [(0.9, True, 0.65), (0.05, True, 0.15), (0.4, True, 0.4),

@@ -53,6 +53,12 @@ def dmonitoringd_thread():
       params.put_bool("IsRhdDetected", DM.wheel_on_right)
 
 def main():
+  from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
+  # Bradley's menu: the openpilot 1.0 profile runs upstream's monitoring policy instead. Not blocking: driver view runs
+  # this with the car off, so the last car seen decides there.
+  if openpilot10_selected(Params(), block=False):
+    from openpilot.starpilot.bradley.openpilot10.dmonitoringd import main as openpilot10_main
+    return openpilot10_main()
   dmonitoringd_thread()
 
 

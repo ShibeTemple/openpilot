@@ -139,14 +139,17 @@ STATUS_DESCRIPTION = (
 LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES if key != bradley.OP10)
 PROFILE_NAMES = {key: bradley.PROFILE_LABELS[key] for key in bradley.LATERAL_PROFILES}
 OPENPILOT_10_DESCRIPTION = (
-  "Scarab does the driving, wired as in openpilot 1.0: its planner, lead-car following, gas/brake and steering code, " +
-  "with your CX-30 tune (steer delay 0.335 s, friction 0.33, lat-accel factor 1.45). openpilot has gas and brake " +
-  "at all times; MRCC never takes over." +
+  "Scarab drives, running openpilot 1.0's own code with no StarPilot rules added: its controls, planner, " +
+  "lead-car detection, driver monitoring and lane changes. Your CX-30 tune stays (steer delay 0.335 s, friction 0.33, " +
+  "lat-accel factor 1.45), since openpilot 1.0 doesn't support the CX-30. openpilot has gas and brake at all " +
+  "times; MRCC never takes over." +
   "<ul><li><b>Gas and brake:</b> the most cautious of Scarab, the lead car ahead and your set speed. Experimental " +
   "mode makes no difference.</li>" +
+  "<li><b>Lane changes:</b> blinker, then nudge the wheel. No automatic lane changes.</li>" +
+  "<li><b>Driver monitoring:</b> openpilot 1.0's rules, not your monitoring policy choice.</li>" +
   "<li><b>Not active while on:</b> StarPilot's and Bradley's extras for speed limits, curves, forced stops, close " +
-  "follow and steering assists.</li></ul>" +
-  "Turning it off brings back your Lateral Tune and Longitudinal Control choices. " +
+  "follow, steering assists, Always On Lateral, the model picker and Jetlink.</li></ul>" +
+  "Turning it off brings back StarPilot and all your choices. Takes effect on the next drive. " +
   "After installing or updating, Scarab is compiled for your comma once, in the background with the car off; " +
   "until then the bundled Cheddar model drives."
 )
@@ -291,6 +294,61 @@ def status_item() -> ListItem:
   item = ListItem(title=lambda: tr("Settings: ") + tr(current_status().title), description=lambda: tr(STATUS_DESCRIPTION),
                   action_item=action)
   item.bradley_row = _status_row
+  return item
+
+
+# ---- Scarab compile: status, progress and START NOW (starpilot/models/scarab_build.py) -----------------------------
+SCARAB_DESCRIPTION = (
+  "Scarab, openpilot 1.0's driving model, has to be compiled for your comma's GPU once after each install or update. " +
+  "That happens in the background with the car off, about 3 minutes after the comma starts; START NOW skips the wait. " +
+  "It stops if the car starts and carries on the next time the car is off. Until it is ready, Cheddar drives." +
+  "<ul><li><b>Yellow:</b> waiting or compiling, with its progress</li>" +
+  "<li><b>Green:</b> ready; it becomes the driving model unless you picked another one</li>" +
+  "<li><b>Red:</b> it failed. It tries at most twice by itself, so a bad compile can never keep restarting the " +
+  "comma; RETRY tries once more.</li></ul>")
+SCARAB_COLORS = {"green": applied.COLORS[applied.CURRENT], "yellow": applied.COLORS[applied.RESTART],
+                 "red": applied.COLORS[applied.REBOOT]}
+_scarab_cache = {"t": -10.0, "onroad": None, "status": None}
+
+
+def scarab_status():
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.starpilot.models import scarab_build
+  onroad = bool(ui_state.started)
+  now = time.monotonic()
+  if now - _scarab_cache["t"] > 1.0 or _scarab_cache["onroad"] != onroad:  # rows are read every frame
+    try:
+      from openpilot.starpilot.models.manager import compiled_scarab
+      _scarab_cache["status"] = scarab_build.ui_status(onroad=onroad, compiled=compiled_scarab() is not None)
+    except Exception:
+      cloudlog.exception("bradley menu: Scarab status failed")
+      _scarab_cache["status"] = scarab_build.UiStatus("red", "Status unavailable", "", False, "START NOW")
+    _scarab_cache["t"], _scarab_cache["onroad"] = now, onroad
+  return _scarab_cache["status"]
+
+
+def _start_scarab() -> None:
+  if not scarab_status().can_start:
+    return
+  from openpilot.starpilot.models import scarab_build
+  try:
+    scarab_build.request_start()
+  except OSError:
+    cloudlog.exception("bradley menu: Scarab START NOW failed")
+  _scarab_cache["t"] = -10.0
+
+
+def _scarab_row(row):
+  """Large settings adapter: progress as the row's second line, tinted by state."""
+  s = scarab_status()
+  return replace(row, value=s.detail, accent=SCARAB_COLORS[s.level])
+
+
+def scarab_item() -> ListItem:
+  item = button_item(lambda: tr("Scarab Model: ") + tr(scarab_status().title), lambda: tr(scarab_status().button),
+                     lambda: tr(SCARAB_DESCRIPTION), callback=_start_scarab, enabled=lambda: scarab_status().can_start)
+  item.action_item.set_value(lambda: scarab_status().detail)
+  item.bradley_row = _scarab_row
   return item
 
 
@@ -697,6 +755,7 @@ def bradley_menu_items() -> list:
                                     lambda: tr(OPENPILOT_10_DESCRIPTION + RESTART_NOTE), settings[bradley.OPENPILOT_10],
                                     callback=openpilot10_callback, icon="chffr_wheel.png")
   items.append(_openpilot10_switch)
+  items.append(scarab_item())
 
   mode_holder = {}
   mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),

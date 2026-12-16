@@ -24,12 +24,8 @@ def read_selection(params):
 
 
 def _openpilot10(params) -> bool:
-  from opendbc.car.mazda import bradley
-  if not bradley.load()[bradley.OPENPILOT_10]:
-    return False
-  from opendbc.car.structs import car
-  from openpilot.cereal import messaging
-  return bradley.openpilot10_active(messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams))
+  from openpilot.starpilot.bradley.openpilot10 import selected
+  return selected(params)
 
 
 def run_selected(params, starpilot_main, *, importer=import_module):

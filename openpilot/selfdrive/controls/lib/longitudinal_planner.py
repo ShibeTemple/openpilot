@@ -13,7 +13,6 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
-from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW, get_jerk_factor,
@@ -126,7 +125,6 @@ class LongitudinalPlanner:
     self.clock_ns = clock_ns
     self.allow_throttle = True
     self.accel_boost = AccelBoost()
-    self.curve_speed = CurveSpeed(dt)
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
@@ -240,7 +238,6 @@ class LongitudinalPlanner:
       self.v_desired_filter.x = v_ego
       self.output_a_target = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
       self.a_cruise = self.output_a_target
-      self.curve_speed.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -379,8 +376,7 @@ class LongitudinalPlanner:
     # base's single lookahead for the checks further down. Only GEN2 Mazda learns two different
     # delays, and the check it reaches (force-stop braking) is about braking.
     action_t = self.brake_delay + DT_MDL
-    curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
-    output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
+    output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
     if (self.force_stop_plan.resume_override and not self.force_stop_plan.forcing and
         not self.force_stop_plan.should_stop and not reset_state and not self.fcw and self.allow_throttle and
@@ -440,7 +436,7 @@ class LongitudinalPlanner:
     if preap_acceleration_cap is not None:
       selected_acceleration = (preap_acceleration_cap if selected_acceleration is None else
                                min(selected_acceleration, preap_acceleration_cap))
-    self.a_cruise = get_cruise_accel(True, v_cruise, v_ego,
+    self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise, v_ego,
                                      self.a_cruise, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle, cruise_profile,
                                      base_brake_floor=global_floor, selected_acceleration_max=selected_acceleration, faster_takeoffs=faster_takeoffs,
@@ -475,20 +471,20 @@ class LongitudinalPlanner:
     if self.force_stop_distance_braking and self.force_stop_plan.forcing and self.force_stop_plan.obstacle_m is not None:
       stop_target = distance_target(v_ego, sm['carState'].aEgo, self.force_stop_plan.obstacle_m, action_t)
       candidates.append((stop_target, LongitudinalPlanSource.cruise, False))
-    e2e_gap_suppressed = (self.close_follow is not None and holds_gap_open(
-        sm['radarState'].leadOne, v_ego, float(self.mpc.params[0, 4]), output_a_target_e2e, output_should_stop_e2e,
-        output_a_target_mpc, STOP_DISTANCE))
-    if e2e_gap_suppressed:
-      pass  # Bradley's menu: the model's slower pace doesn't hold a gap open behind a moving car; the planner's does
-    else:
-      candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
+    if sm['selfdriveState'].experimentalMode:
+      if self.close_follow is not None and holds_gap_open(
+          sm['radarState'].leadOne, v_ego, float(self.mpc.params[0, 4]), output_a_target_e2e, output_should_stop_e2e,
+          output_a_target_mpc, STOP_DISTANCE):
+        pass  # Bradley's menu: the model's slower pace doesn't hold a gap open behind a moving car; the planner's does
+      else:
+        candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
 
     mpc_source = self.mpc.source
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     # A curve candidate alone cannot own driver feedback. Lead/e2e braking and
     # an equal or lower SLC ceiling retain their own attribution.
     self.last_curve_ceiling_applied = (curve.effective_mps is not None and self.a_cruise < output_a_target_mpc and
-                                      (e2e_gap_suppressed or self.a_cruise < output_a_target_e2e))
+                                      (not sm['selfdriveState'].experimentalMode or self.a_cruise < output_a_target_e2e))
     self.output_should_stop = self.force_stop_plan.should_stop or any(should_stop for _, _, should_stop in candidates)
     if conditional_handoff is None:
       self.experimental_release.reset()
@@ -562,7 +558,7 @@ class LongitudinalPlanner:
     longitudinalPlan.accels = self.a_desired_trajectory.tolist()
     longitudinalPlan.jerks = self.j_desired_trajectory.tolist()
 
-    longitudinalPlan.hasLead = sm['radarState'].leadOne.present or sm['radarState'].leadTwo.present
+    longitudinalPlan.hasLead = sm['radarState'].leadOne.present
     longitudinalPlan.longitudinalPlanSource = self.mpc.source
     longitudinalPlan.fcw = self.fcw
 

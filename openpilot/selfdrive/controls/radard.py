@@ -400,6 +400,10 @@ class RadarD:
 
 # fuses camera and radar data for best lead detection
 def main() -> None:
+  from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
+  if openpilot10_selected(Params()):  # Bradley's menu: the openpilot 1.0 profile runs upstream's lead detection instead
+    from openpilot.starpilot.bradley.openpilot10.radard import main as openpilot10_main
+    return openpilot10_main()
   config_realtime_process(5, Priority.CTRL_LOW)
 
   # wait for stats about the car to come in from controls

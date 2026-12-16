@@ -1,5 +1,5 @@
-# From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/lib/latcontrol_torque.py
-# The same controller, run inside StarPilot's (see bradley_frogpilot.create).
+# From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/lib/latcontrol_torque.py, unchanged.
+# Run by openpilot10/controlsd.py, as upstream's controlsd runs it.
 import math
 import numpy as np
 from collections import deque
@@ -8,6 +8,7 @@ from openpilot.cereal import log
 from opendbc.car.lateral import FRICTION_THRESHOLD, get_friction
 from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.common.pid import PIDController
 
 # At higher speeds (25+mph) we can assume:
@@ -33,15 +34,12 @@ JERK_GAIN = 0.3
 LAT_ACCEL_REQUEST_BUFFER_SECONDS = 1.0
 VERSION = 1
 
-class LatControlTorque:
-  """`owner` is StarPilot's LatControlTorque: the car's torque map, steer_max and saturation timer."""
-  def __init__(self, owner, CP, dt):
-    self.owner = owner
-    self.dt = dt
-    self.steer_max = owner.steer_max
-    self.torque_params = CP.lateralTuning.torque.as_builder()  # the tune's values; upstream has no live ones for Mazda
-    self.torque_from_lateral_accel = owner.torque_from_lateral_accel
-    self.lateral_accel_from_torque = owner.lateral_accel_from_torque
+class LatControlTorque(LatControl):
+  def __init__(self, CP, CI, dt):
+    super().__init__(CP, CI, dt)
+    self.torque_params = CP.lateralTuning.torque.as_builder()
+    self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
+    self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1/self.dt)
     self.update_limits()
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
@@ -106,7 +104,7 @@ class LatControlTorque:
       pid_log.actualLateralAccel = float(measurement)
       pid_log.desiredLateralAccel = float(setpoint)
       pid_log.desiredLateralJerk = float(desired_lateral_jerk)
-      pid_log.saturated = bool(self.owner._check_saturation(self.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_safety, curvature_limited))
+      pid_log.saturated = bool(self._check_saturation(self.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_safety, curvature_limited))
 
     # TODO left is positive in this convention
     return -output_torque, 0.0, pid_log
