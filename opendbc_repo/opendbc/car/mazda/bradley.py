@@ -167,10 +167,13 @@ LATERAL_PROFILE_VALUES[ADVANCED_FROGPILOT] = LATERAL_PROFILE_VALUES[FROGPILOT]
 # difference: Bradley runs Dark Souls v2 on both branches.
 LATERAL_PROFILE_VALUES[CLAUDE] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_ratio=18.5)
 # OP 1.0: FrogPilot's values, steer delay 0.37 s. From a 31-minute drive on the profile (2026-12-16): torque sent
-# turned into lateral acceleration after 0.37-0.39 s, and lagd's partial estimate was 0.569 - 0.2 = 0.369 s. Friction
-# and lat-accel factor stay FrogPilot's on purpose: torqued restores its learned values only while those two are
-# unchanged (get_restore_key), and the drive's feedforward fit agreed with 1.45 and torqued's learned friction (0.20)
-# is the one in use. A new delay drops only lagd's saved state, which had not finished (2% at the time).
+# turned into lateral acceleration after 0.37-0.39 s, and lagd's partial estimate was 0.569 - 0.2 = 0.369 s. A new
+# delay drops only lagd's saved state, which had not finished (2% at the time).
+# Friction stays locked at 0.33: upstream's controller applies torqued's learned values only to its own torqued brands
+# (openpilot10/controlsd.py UPSTREAM_TORQUED_CARS), never a Mazda, so 0.33 steered that whole drive (torqued's 0.20 was
+# logged, not used). Near center it tracked to 0.03 m/s^2 (median) with no oscillation, and small requests already
+# reached only 0.8 of what was asked: less friction would take authority away exactly there. The 1.45 lat-accel factor
+# fit the curves. Both also form torqued's restore key (get_restore_key), so they keep its saved values.
 LATERAL_PROFILE_VALUES[OP10] = dict(LATERAL_PROFILE_VALUES[FROGPILOT], steer_actuator_delay=0.37)
 # A tune's learned torque and per-speed delays are dropped once when its revision changes
 # (starpilot/lateral/bradley_learned.py); its learned delay (0.36 s by the end of Bradley's last drive) is kept
