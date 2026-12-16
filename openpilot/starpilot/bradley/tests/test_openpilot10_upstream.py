@@ -22,7 +22,7 @@ UPSTREAM = "64dce15d2592b306701995c1ab32ed09e2802be0"
 @pytest.fixture(autouse=True)
 def settings_file(tmp_path, monkeypatch):
   monkeypatch.setattr(bradley, "settings_path", lambda: str(tmp_path / "bradley_menu.json"))
-  caches = (bradley._openpilot10_selected, bradley._frogpilot_pipeline_selected)
+  caches = (bradley._openpilot10_selected, bradley._frogpilot_pipeline_selected, bradley._op10_learning_selected)
   for cached in caches:
     cached.cache_clear()
   yield
@@ -233,6 +233,19 @@ def test_controls_ignore_learned_torque_for_mazda_as_upstream(monkeypatch):
   controls.sm['lateralTorqueParameters'] = tp
   drive(controls, steps=2)
   assert controls.LaC.torque_params.latAccelFactor == tune  # upstream's torqued does not learn for Mazda
+
+
+def test_learning_mode_steers_with_the_learned_friction(monkeypatch):
+  bradley.save(bradley.OP10_LEARNING, True)
+  controls = make_controls(monkeypatch)
+  tp = messaging.new_message('lateralTorqueParameters').lateralTorqueParameters
+  tp.useParams, tp.frictionCoefficientFiltered, tp.latAccelFactorFiltered = True, 0.203, 1.45
+  controls.sm['lateralTorqueParameters'] = tp
+  drive(controls, steps=2)
+  assert controls.LaC.torque_params.friction == pytest.approx(0.203)
+  tp.useParams, tp.frictionCoefficientFiltered = False, 0.25  # torqued not ready: the last applied values stay
+  drive(controls, steps=2)
+  assert controls.LaC.torque_params.friction == pytest.approx(0.203)
 
 
 # --- radard

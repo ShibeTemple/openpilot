@@ -65,6 +65,10 @@ OPENPILOT_10 = "BradleyOpenpilot10"
 # what the switch moved away from, put back when it is switched off; and the version of these rules a file was saved
 # under (files saved before it locked the tune to OP 1.0 while on, so they read as OP 1.0 tune and monitoring)
 TUNE_BEFORE_OP10, DM_BEFORE_OP10, OP10_RULES = "BradleyTuneBeforeOp10", "BradleyDmBeforeOp10", "BradleyOp10Rules"
+# openpilot 1.0 Learning Mode: upstream's controller applies torqued's learned values on the CX-30 too (upstream does on
+# its own torqued brands only). On a Mazda torqued learns friction alone (torqued.FRICTION_ONLY_CARS): the lat-accel
+# factor and offset stay the tune's. Steer delay, steer ratio and alignment are learned either way. Read at drive start.
+OP10_LEARNING = "BradleyOp10Learning"
 OP10 = "openpilot10"  # its lateral profile: the car values, and its own learned-value slot
 LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE, OP10)
 PROFILE_LABELS = {JWONG: "27jwong", MORETORE: "MoreTore", FROGPILOT: "FrogPilot", ADVANCED_FROGPILOT: "Adv. FP",
@@ -136,6 +140,7 @@ DEFAULTS = {
   INFO_LINE: True,
   CAR_BARS: True,
   OPENPILOT_10: False,
+  OP10_LEARNING: False,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
@@ -346,7 +351,19 @@ def learned_torque_applied(settings: dict) -> bool:
   """Whether the CX-30's steering controller applies torqued's learned friction and lat-accel factor with these
   settings. mazda-frogpilot's pipeline never did on a Mazda, and upstream openpilot 1.0 applies them only to its own
   torqued brands, which leave out Mazda (openpilot10.UPSTREAM_TORQUED_CARS): both steer with the tune's values."""
-  return not runs_frogpilot_pipeline(settings) and not settings.get(OPENPILOT_10, False)
+  if settings.get(OPENPILOT_10, False):
+    return bool(settings.get(OP10_LEARNING, False))  # openpilot 1.0 Learning Mode
+  return not runs_frogpilot_pipeline(settings)
+
+
+@cache
+def _op10_learning_selected() -> bool:
+  return bool(load()[OP10_LEARNING])  # read once per process: a change restarts openpilot
+
+
+def openpilot10_learning(cp) -> bool:
+  """The openpilot 1.0 profile's controller applies torqued's learned values on this car (Learning Mode)."""
+  return openpilot10_active(cp) and _op10_learning_selected()
 
 
 def _tune_differences(profile: str) -> str:
@@ -378,6 +395,11 @@ def openpilot10_notes(settings: dict) -> dict[str, tuple[bool, str]]:
                               (" Its FrogPilot steering code does not run here." if uses_frogpilot_pipeline(profile) else ""))
   else:
     notes[LATERAL_PROFILE] = (False, "OP 1.0 is the tune measured with openpilot 1.0.")
+  notes[OP10_LEARNING] = ((True, "the steering controller uses torqued's learned friction instead of the tune's " +
+                            f"{LATERAL_PROFILE_VALUES.get(profile, LATERAL_PROFILE_VALUES[OP10])['friction']:g}; upstream " +
+                            "locks it on a Mazda.") if settings.get(OP10_LEARNING) else
+                           (False, "off: friction is the tune's, as upstream steers a Mazda. Steer delay is learned " +
+                            "either way."))
   dm = settings[DRIVER_MONITORING]
   notes[DRIVER_MONITORING] = ((True, f"{DM_LABELS.get(dm, dm)} replaces openpilot 1.0's own driver monitoring " +
                                "(upstream's policy and timings).") if dm != DM_OP10 else

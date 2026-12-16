@@ -24,7 +24,7 @@ BOOT_KEYS = (bradley.GHOST_MODE,)
 DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY, bradley.MRCC_SNG,
               bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
               bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING, bradley.OPENPILOT_10)
+              bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING, bradley.OPENPILOT_10, bradley.OP10_LEARNING)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
 CURRENT, NEXT_DRIVE, RESTART, REBOOT = "current", "next_drive", "restart", "reboot"
@@ -43,6 +43,7 @@ NAMES = {
   bradley.BLENDED_FROGPILOT_STOP: "Blended Stop & Go: mazda-frogpilot",
   bradley.DRIVER_MONITORING: "Driver Monitoring",
   bradley.OPENPILOT_10: "openpilot 1.0 Profile",
+  bradley.OP10_LEARNING: "openpilot 1.0 Learning Mode",
   "long_mode": "Longitudinal Control",
 }
 
@@ -106,18 +107,25 @@ def cx30_drive() -> bool:
   return drive is not None and drive.get("car") == str(bradley.CAR.MAZDA_CX_30)
 
 
-def openpilot10_applied_torque(cp, drive: dict | None = None):
+def openpilot10_applied_torque(cp, drive: dict | None = None, learned=None):
   """For the developer sidebar: the friction and lat-accel factor the openpilot 1.0 profile's controller steers with,
   shaped like starpilotLateralState.torqueTuning (which upstream's controls loop does not publish), or None when the
   running drive is not that profile on this car. Upstream applies learned values only to its own torqued brands, never
-  a Mazda, so these are the tune's own values: locked."""
+  a Mazda, so these are the tune's own values (locked), unless Learning Mode is on: then torqued's (learned: its
+  lateralTorqueParameters), applied as upstream's controller applies them, once torqued says to use them."""
   from types import SimpleNamespace
   drive = running_drive() if drive is None else drive
   if (not drive or not drive.get(bradley.OPENPILOT_10) or drive.get("car") != str(bradley.CAR.MAZDA_CX_30) or
-      cp is None or cp.carFingerprint != bradley.CAR.MAZDA_CX_30 or cp.lateralTuning.which() != "torque" or
-      bradley.learned_torque_applied(drive)):
+      cp is None or cp.carFingerprint != bradley.CAR.MAZDA_CX_30 or cp.lateralTuning.which() != "torque"):
     return None
   torque = cp.lateralTuning.torque
+  if bradley.learned_torque_applied(drive):
+    if learned is None or not learned.useParams:
+      return SimpleNamespace(version=1, friction=float(torque.friction), factor=float(torque.latAccelFactor), learned=False,
+                             manualFriction=False, manualFactor=False)
+    return SimpleNamespace(version=1, friction=float(learned.frictionCoefficientFiltered),
+                           factor=float(learned.latAccelFactorFiltered), learned=bool(learned.valid),
+                           manualFriction=False, manualFactor=True)  # a Mazda's factor is the tune's (FRICTION_ONLY_CARS)
   return SimpleNamespace(version=1, friction=float(torque.friction), factor=float(torque.latAccelFactor), learned=False,
                          manualFriction=True, manualFactor=True)
 
@@ -140,7 +148,7 @@ def drive_changes(current: dict, used: dict) -> list[str]:
   changes = []
   for key in (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY,
               bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP, bradley.OPENPILOT_10):
+              bradley.BLENDED_FROGPILOT_STOP, bradley.OPENPILOT_10, bradley.OP10_LEARNING):
     if key in used and used[key] != current[key]:
       changes.append(_describe(key, used[key], current[key]))
   if bradley.MRCC_ONLY in used and _long_mode(used) != _long_mode(current):

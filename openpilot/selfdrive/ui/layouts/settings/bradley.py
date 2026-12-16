@@ -125,7 +125,20 @@ LIVE_DISPLAY_TOGGLES = (
    "It moves out with speed and with a longer delay."),
 )
 
+OP10_LEARNING_DESCRIPTION = (
+  "Off by default. With the openpilot 1.0 Profile on, its steering controller uses what the car has learned:" +
+  "<ul><li><b>Friction:</b> torqued's learned value instead of the tune's (upstream openpilot 1.0 locks it on a " +
+  "Mazda; it learns it only for Toyota, Hyundai, Rivian, Honda and VW). Learning stays within ±50% of the tune's " +
+  "value and takes effect once torqued has enough data.</li>" +
+  "<li><b>Lat-accel factor:</b> stays the tune's either way. The CX-30's torque curve is not a straight line, so " +
+  "torqued does not learn it on a Mazda; here it only scales friction.</li>" +
+  "<li><b>Steer delay, steer ratio, alignment:</b> learned either way, as upstream does (the delay learns above " +
+  "50 mph and is used once it is confident).</li></ul>" +
+  "The drive's steering summary records whether learned friction steered it, so drives with it on and off can be " +
+  "compared in Bradley Connect. No effect with the profile off.")
+
 OP10_ROW_NAMES = {bradley.LATERAL_PROFILE: "Lateral Tune", bradley.DRIVER_MONITORING: "Driver Monitoring",
+                  bradley.OP10_LEARNING: "openpilot 1.0 Learning Mode",
                   **{key: title for key, title, _ in TOGGLES + (DISPLAY_TOGGLE,) + LIVE_DISPLAY_TOGGLES}}
 
 STATUS_DESCRIPTION = (
@@ -811,6 +824,13 @@ def bradley_menu_items() -> list:
                                     settings[bradley.OPENPILOT_10],
                                     callback=openpilot10_callback, icon="chffr_wheel.png")
   items.append(_openpilot10_switch)
+  learning_holder = {}
+  learning = toggle_item(lambda: _op10_title(bradley.OP10_LEARNING, "openpilot 1.0 Learning Mode"),
+                         lambda: _op10_description(bradley.OP10_LEARNING, tr(OP10_LEARNING_DESCRIPTION + RESTART_NOTE)),
+                         settings[bradley.OP10_LEARNING], icon="chffr_wheel.png",
+                         callback=lambda state, h=learning_holder: _toggle_callback(h["item"], bradley.OP10_LEARNING, state))
+  learning_holder["item"] = learning
+  items.append(learning)
   items.append(scarab_item())
 
   mode_holder = {}

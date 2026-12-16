@@ -52,6 +52,8 @@ class Controls:
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
     self.aol = feature_enabled(self.params, self.CP, 'aol', os.environ)  # not upstream: Always On Lateral
     self.aol_previous_lateral_active = self.aol_refreshed = False
+    from opendbc.car.mazda.bradley import openpilot10_learning  # not upstream: Bradley's Learning Mode
+    self.learned_torque = self.CP.brand in UPSTREAM_TORQUED_CARS or openpilot10_learning(self.CP)
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
@@ -105,7 +107,7 @@ class Controls:
     # Update Torque Params
     if isinstance(self.LaC, LatControlTorque):
       torque_params = self.sm['lateralTorqueParameters']
-      if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams and self.CP.brand in UPSTREAM_TORQUED_CARS:
+      if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams and self.learned_torque:
         self.LaC.update_torque_parameters(torque_params.latAccelFactorFiltered, torque_params.latAccelOffsetFiltered,
                                            torque_params.frictionCoefficientFiltered)
 

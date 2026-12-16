@@ -727,7 +727,8 @@ class RuntimeSnapshotAdapter:
           from openpilot.starpilot.bradley.applied import running_drive
           self._bradley_drive, self._bradley_drive_read_ns = running_drive(), now_ns
         from openpilot.starpilot.bradley.applied import openpilot10_applied_torque
-        applied_torque = openpilot10_applied_torque(cp, self._bradley_drive or {}) or applied_torque
+        learned_torque = current_message(sm, 'lateralTorqueParameters', now_ns, after_frame=after)
+        applied_torque = openpilot10_applied_torque(cp, self._bradley_drive or {}, learned_torque) or applied_torque
       developer_metrics = self._developer_metrics.observe(
         drive=after if started else None, car=display_car if display_car_valid else None,
         delay=current_message(sm, 'lateralDelay', now_ns, after_frame=after) if started else None,

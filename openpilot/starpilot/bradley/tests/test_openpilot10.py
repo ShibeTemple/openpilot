@@ -18,7 +18,7 @@ State = car.CarControl.Actuators.LongControlState
 @pytest.fixture(autouse=True)
 def settings_file(tmp_path, monkeypatch):
   monkeypatch.setattr(bradley, "settings_path", lambda: str(tmp_path / "bradley_menu.json"))
-  caches = (bradley._openpilot10_selected, bradley._frogpilot_pipeline_selected)
+  caches = (bradley._openpilot10_selected, bradley._frogpilot_pipeline_selected, bradley._op10_learning_selected)
   for cached in caches:
     cached.cache_clear()
   yield
@@ -365,3 +365,39 @@ def test_lookahead_bar_uses_the_timing_the_running_drive_uses(monkeypatch):
     monkeypatch.setattr(applied, "running_drive", lambda on=on: op10_drive(on=on, profile=bradley.ADVANCED_FROGPILOT))
     monkeypatch.setitem(bradley_lookahead._cache, "t", -10.0)
     assert bradley_lookahead._settings()[1] is frogpilot
+
+
+def test_learning_mode_unlocks_friction_only_with_the_profile_on(monkeypatch):
+  from openpilot.starpilot.bradley import applied
+  from openpilot.starpilot.ui import bradley_steer_column as column
+  from openpilot.starpilot.ui.live_developer_sidebar import DeveloperMetrics
+  assert not bradley.load()[bradley.OP10_LEARNING]  # off by default
+  on = {**op10_drive(), bradley.OP10_LEARNING: True}
+  assert bradley.learned_torque_applied(on) and not bradley.learned_torque_applied(op10_drive())
+  select()
+  bradley.save(bradley.OP10_LEARNING, True)
+  assert bradley.openpilot10_learning(cx30())
+  bradley.save(bradley.OPENPILOT_10, False)
+  bradley._openpilot10_selected.cache_clear()
+  assert not bradley.openpilot10_learning(cx30())  # no effect with the profile off
+
+  CP = cx30()
+  learned = SimpleNamespace(useParams=True, valid=True, frictionCoefficientFiltered=0.203, latAccelFactorFiltered=1.45)
+  shown = {m.label: m.value for m in DeveloperMetrics().observe(drive=1, car=None, delay=None, torque=None, parameters=None,
+                                                               metric=True, cp=CP, applied=applied.openpilot10_applied_torque(CP, on, learned))}
+  assert shown["LEARNED FRICTION"] == "0.20300" and shown["LOCKED LAT ACCEL"] == "1.45000"
+  waiting = applied.openpilot10_applied_torque(CP, on, None)  # torqued not publishing yet: the tune's values, unlocked
+  assert (waiting.friction, waiting.manualFriction) == (pytest.approx(0.33), False)
+  values = {"delay": 0.57, "delay_learned": False, "friction": 0.203, "laf": 1.45, "torque_learned": True}
+  friction = {b["label"]: b for b in column.bubbles(values, None, bradley.OP10, on)}["FRICTION"]
+  assert friction["value"] == "0.203" and friction["detail"] != "fixed in OP 1.0"
+
+
+def test_learning_mode_is_marked_as_a_departure(monkeypatch):
+  menu, rows = menu_rows(monkeypatch)
+  switch, learning = rows["openpilot 1.0 Profile"], rows["openpilot 1.0 Learning Mode"]
+  switch.callback(True)
+  assert learning.title_now() == "openpilot 1.0 Learning Mode" and "Steer delay is learned either way" in learning.description()
+  learning.callback(True)
+  assert bradley.load()[bradley.OP10_LEARNING] and learning.title_now() == "openpilot 1.0 Learning Mode *"
+  assert "instead of the tune's 0.33" in learning.description() and "openpilot 1.0 Learning Mode" in switch.description()
