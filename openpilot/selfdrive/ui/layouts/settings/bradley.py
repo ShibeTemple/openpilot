@@ -154,6 +154,11 @@ STATUS_DESCRIPTION = (
 # openpilot 1.0 has its own switch; the Lateral Tune selector shows none of its buttons while that is on
 LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES)
 PROFILE_NAMES = {key: bradley.PROFILE_LABELS[key] for key in bradley.LATERAL_PROFILES}
+OP10_CALM_TUNE_DESCRIPTION = (
+  "Calms OP 1.0 steering torque ripple on the CX-30 without changing friction (0.33), gains, or safety limits: "
+  "friction threshold 0.25 (from 0.2), JERK_GAIN 0.2 (from 0.3), and jerk LPF cutoff 0.6 Hz (from 1.2 Hz). "
+  "Off by default for identical upstream OP 1.0 behavior."
+)
 OPENPILOT_10_DESCRIPTION = (
   "Scarab drives, running openpilot 1.0's own code with no StarPilot rules added: its controls, planner, " +
   "lead-car detection and lane changes. openpilot has gas and brake at all times; MRCC never takes over." +
@@ -831,6 +836,13 @@ def bradley_menu_items() -> list:
                          callback=lambda state, h=learning_holder: _toggle_callback(h["item"], bradley.OP10_LEARNING, state))
   learning_holder["item"] = learning
   items.append(learning)
+  calm_holder = {}
+  calm = toggle_item(lambda: _op10_title(bradley.OP10_CALM_TUNE, "OP 1.0 Calm Steering Tune"),
+                     lambda: _op10_description(bradley.OP10_CALM_TUNE, tr(OP10_CALM_TUNE_DESCRIPTION + RESTART_NOTE)),
+                     settings[bradley.OP10_CALM_TUNE], icon="chffr_wheel.png",
+                     callback=lambda state, h=calm_holder: _toggle_callback(h["item"], bradley.OP10_CALM_TUNE, state))
+  calm_holder["item"] = calm
+  items.append(calm)
   items.append(scarab_item())
 
   mode_holder = {}

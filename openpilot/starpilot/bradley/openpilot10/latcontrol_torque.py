@@ -1,4 +1,5 @@
-# From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/lib/latcontrol_torque.py, unchanged.
+# From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/lib/latcontrol_torque.py, with optional
+# CX-30 calm-steering constants behind bradley.OP10_CALM_TUNE (off by default: identical to upstream).
 # Run by openpilot10/controlsd.py, as upstream's controlsd runs it.
 import math
 import numpy as np
@@ -31,12 +32,22 @@ KP_INTERP = [250, 120, 65, 30, 11.5, 5.5, 3.5, 2.0, KP]
 LP_FILTER_CUTOFF_HZ = 1.2
 JERK_LOOKAHEAD_SECONDS = 0.19
 JERK_GAIN = 0.3
+CALM_FRICTION_THRESHOLD = 0.25
+CALM_JERK_GAIN = 0.2
+CALM_LP_FILTER_CUTOFF_HZ = 0.6
 LAT_ACCEL_REQUEST_BUFFER_SECONDS = 1.0
 VERSION = 1
 
 class LatControlTorque(LatControl):
-  def __init__(self, CP, CI, dt):
+  def __init__(self, CP, CI, dt, *, calm_tune: bool | None = None):
     super().__init__(CP, CI, dt)
+    if calm_tune is None:
+      from opendbc.car.mazda.bradley import openpilot10_calm_tune
+      calm_tune = openpilot10_calm_tune(CP)
+    self.calm_tune = bool(calm_tune)
+    self.friction_threshold = CALM_FRICTION_THRESHOLD if self.calm_tune else FRICTION_THRESHOLD
+    self.jerk_gain = CALM_JERK_GAIN if self.calm_tune else JERK_GAIN
+    lp_cutoff_hz = CALM_LP_FILTER_CUTOFF_HZ if self.calm_tune else LP_FILTER_CUTOFF_HZ
     self.torque_params = CP.lateralTuning.torque.as_builder()
     self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
@@ -46,7 +57,7 @@ class LatControlTorque(LatControl):
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
     self.lat_accel_request_buffer = deque([0.] * self.lat_accel_request_buffer_len , maxlen=self.lat_accel_request_buffer_len)
     self.lookahead_frames = int(JERK_LOOKAHEAD_SECONDS / self.dt)
-    self.jerk_filter = FirstOrderFilter(0.0, 1 / (2 * np.pi * LP_FILTER_CUTOFF_HZ), self.dt)
+    self.jerk_filter = FirstOrderFilter(0.0, 1 / (2 * np.pi * lp_cutoff_hz), self.dt)
 
   def update_torque_parameters(self, latAccelFactor, latAccelOffset, friction):
     self.torque_params.latAccelFactor = latAccelFactor
@@ -82,7 +93,7 @@ class LatControlTorque(LatControl):
     ff = gravity_adjusted_future_lateral_accel
     # latAccelOffset corrects roll compensation bias from device roll misalignment relative to car roll
     ff -= self.torque_params.latAccelOffset
-    ff += get_friction(error + JERK_GAIN * desired_lateral_jerk, lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params)
+    ff += get_friction(error + self.jerk_gain * desired_lateral_jerk, lateral_accel_deadzone, self.friction_threshold, self.torque_params)
 
     if not active:
       output_torque = 0.0

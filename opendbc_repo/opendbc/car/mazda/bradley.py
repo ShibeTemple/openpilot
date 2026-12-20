@@ -69,6 +69,10 @@ TUNE_BEFORE_OP10, DM_BEFORE_OP10, OP10_RULES = "BradleyTuneBeforeOp10", "Bradley
 # its own torqued brands only). On a Mazda torqued learns friction alone (torqued.FRICTION_ONLY_CARS): the lat-accel
 # factor and offset stay the tune's. Steer delay, steer ratio and alignment are learned either way. Read at drive start.
 OP10_LEARNING = "BradleyOp10Learning"
+# openpilot 1.0 Calm Steering Tune (cx30-steering-handoff.md): raises friction threshold 0.2 -> 0.25,
+# lowers JERK_GAIN 0.3 -> 0.2, lowers LP_FILTER_CUTOFF_HZ 1.2 -> 0.6 in OP 1.0 latcontrol_torque only.
+# Off by default; shared FRICTION_THRESHOLD and all other cars/profiles are unchanged. Read at drive start.
+OP10_CALM_TUNE = "BradleyOp10CalmTune"
 OP10 = "openpilot10"  # its lateral profile: the car values, and its own learned-value slot
 LATERAL_PROFILES = (JWONG, MORETORE, FROGPILOT, ADVANCED_FROGPILOT, CLAUDE, OP10)
 PROFILE_LABELS = {JWONG: "27jwong", MORETORE: "MoreTore", FROGPILOT: "FrogPilot", ADVANCED_FROGPILOT: "Adv. FP",
@@ -141,6 +145,7 @@ DEFAULTS = {
   CAR_BARS: True,
   OPENPILOT_10: False,
   OP10_LEARNING: False,
+  OP10_CALM_TUNE: False,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")
@@ -366,6 +371,16 @@ def openpilot10_learning(cp) -> bool:
   return openpilot10_active(cp) and _op10_learning_selected()
 
 
+@cache
+def _op10_calm_tune_selected() -> bool:
+  return bool(load()[OP10_CALM_TUNE])  # read once per process: a change restarts openpilot
+
+
+def openpilot10_calm_tune(cp) -> bool:
+  """The openpilot 1.0 profile's controller uses the calmer friction/jerk/LPF constants on the CX-30."""
+  return openpilot10_active(cp) and _op10_calm_tune_selected()
+
+
 def _tune_differences(profile: str) -> str:
   mine, op10 = LATERAL_PROFILE_VALUES.get(profile, {}), LATERAL_PROFILE_VALUES[OP10]
   out = []
@@ -400,6 +415,9 @@ def openpilot10_notes(settings: dict) -> dict[str, tuple[bool, str]]:
                             "locks it on a Mazda.") if settings.get(OP10_LEARNING) else
                            (False, "off: friction is the tune's, as upstream steers a Mazda. Steer delay is learned " +
                             "either way."))
+  notes[OP10_CALM_TUNE] = ((True, "friction threshold 0.25, JERK_GAIN 0.2, LPF cutoff 0.6 Hz in OP 1.0 steering " +
+                             "controller; calmer torque output, off by default.") if settings.get(OP10_CALM_TUNE) else
+                            (False, "off: upstream OP 1.0 constants (friction threshold 0.2, JERK_GAIN 0.3, LPF 1.2 Hz)."))
   dm = settings[DRIVER_MONITORING]
   notes[DRIVER_MONITORING] = ((True, f"{DM_LABELS.get(dm, dm)} replaces openpilot 1.0's own driver monitoring " +
                                "(upstream's policy and timings).") if dm != DM_OP10 else
