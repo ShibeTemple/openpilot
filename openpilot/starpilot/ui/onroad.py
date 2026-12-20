@@ -527,6 +527,8 @@ class OnroadView:
                           curvature=curvature, longitudinal_active=state.longitudinal_active, boost=state.extra_boost_active,
                           boost_allowed=boost_display_allowed(state),
                           halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
+    from openpilot.selfdrive.ui.layouts.settings.bradley import render_long_owner_bar  # Bradley's menu
+    render_long_owner_bar(state, road, int(frame.width), int(height))  # Bradley's menu: openpilot vs MRCC pedals
     self._preview_badge(state)
 
   def _boost_state(self, state, edge_state):

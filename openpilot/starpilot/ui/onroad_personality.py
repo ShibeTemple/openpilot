@@ -59,6 +59,9 @@ class PersonalityWidget:
     self.draw(rect, personality=state.personality, has_lead=state.lead_detected,
               longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
               gas_override=state.gas_pressed_override and driver_feedback, visible=routine)
+    if profile == Profile.LARGE:
+      from openpilot.selfdrive.ui.layouts.settings.bradley import render_car_bars  # Bradley's menu
+      render_car_bars(self, state, rect, self._alpha_filter.x)  # Bradley's menu: the car's own distance bars beside these
 
   def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, longitudinal_active: bool,
            traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True) -> None:

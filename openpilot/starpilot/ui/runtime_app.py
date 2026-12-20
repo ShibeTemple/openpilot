@@ -1452,6 +1452,8 @@ class StarShellSession(TeslaSpeedActions):
     snapshot = update_rear_fog(self, snapshot, onroad=mode == ShellMode.ONROAD)
     if mode == ShellMode.ONROAD and self.profile == Profile.LARGE:
       width = getattr(self, '_onroad_page_width', 2160.0) - (SIDEBAR_WIDTH if snapshot.onroad.appearance.show_developer_sidebar else 0)
+      from openpilot.starpilot.ui.bradley_steer_column import reserved_width as bradley_column_width  # Bradley's menu
+      width -= bradley_column_width()  # Bradley's menu: the onroad steering column
       snapshot = fit_road_snapshot(snapshot, width)
       snapshot = replace(snapshot, onroad=replace(snapshot.onroad, horizon_layout=True))
     if mode == ShellMode.HOME:
@@ -1955,6 +1957,8 @@ class StarMainLayout(MainLayout):
     device_scroller._items.insert(1, device_scroller._items.pop())
     toggle_items = self._large_panels[Destination.TOGGLES]._scroller._items
     toggle_items.insert(2, text_item("Safe Mode", "N/A"))
+    from openpilot.selfdrive.ui.layouts.settings.bradley import add_bradley_menu  # Bradley's menu
+    add_bradley_menu(toggle_items)  # Bradley's menu
     from openpilot.common.hardware import HARDWARE
     if cooling_available():
       self._add_aggressive_cooling(self._large_panels[Destination.DEVICE])

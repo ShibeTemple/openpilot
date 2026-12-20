@@ -124,6 +124,11 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 
+def bradley_tailscale(started: bool, params: Params, CP: car.CarParams) -> bool:  # Bradley's menu
+  from openpilot.starpilot.bradley.connect.tailscale import should_run
+  return should_run(started, params, CP)
+
+
 def sentry_motion(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started and sentry_enabled(params)
 
@@ -225,6 +230,7 @@ procs = [
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
+  PythonProcess("longlagd", "openpilot.selfdrive.locationd.longlagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
@@ -236,7 +242,13 @@ procs = [
   PythonProcess("usage_stats", "openpilot.starpilot.analytics.runtime", always_run, enabled=COMMA_HARDWARE),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
+  # compiles Scarab for this GPU after boot with the car off; never part of the boot build (see its docstring)
+  PythonProcess("scarab_buildd", "openpilot.starpilot.models.scarab_build", only_offroad, enabled=not PC),
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", always_run),
+  # Bradley's menu: steering-correction counts while driving, Bradley Connect sync while parked, optional Tailscale
+  PythonProcess("bradley_steerwatchd", "openpilot.starpilot.bradley.steerwatchd", only_onroad),
+  PythonProcess("bradley_connectd", "openpilot.starpilot.bradley.connect.daemon", only_offroad, enabled=not PC),
+  PythonProcess("bradley_tailscaled", "openpilot.starpilot.bradley.connect.tailscaled", bradley_tailscale, enabled=not PC),
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),

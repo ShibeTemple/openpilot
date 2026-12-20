@@ -1,0 +1,5 @@
+**/__pycache__
+**/*.pyc
+tests
+*.md
+docker-compose.yml

@@ -168,6 +168,8 @@ class AdvancedNetworkSettings(Widget):
       wifi_metered_btn,
       button_item(lambda: tr("Hidden Network"), lambda: tr("CONNECT"), callback=self._connect_to_hidden_network),
     ]
+    from openpilot.selfdrive.ui.layouts.settings.bradley_network import network_items  # Bradley's menu
+    items[0:0] = network_items(self._keyboard)  # Bradley's menu: Ghost Mode, settings status, Bradley Connect, Tailscale
 
     self._scroller = Scroller(items, line_separator=True, spacing=0)
 

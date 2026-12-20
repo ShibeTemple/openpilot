@@ -23,7 +23,14 @@ def read_selection(params):
   return PlannerSelection(raw != b'0' or not readable, valid, raw)
 
 
+def _openpilot10(params) -> bool:
+  from openpilot.starpilot.bradley.openpilot10 import selected
+  return selected(params)
+
+
 def run_selected(params, starpilot_main, *, importer=import_module):
+  if _openpilot10(params):  # Bradley's menu: the profile picks its planner over the saved choice
+    return importer('openpilot.starpilot.bradley.openpilot10.plannerd').main()
   selection = read_selection(params)
   if selection.starpilot:
     return starpilot_main()

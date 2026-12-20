@@ -225,6 +225,7 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
   gmRegenGear @40 :Bool;
   toyotaDashGap @41 :UInt8;  # 0 unavailable, 1 far, 2 medium, 3 close
   toyotaRadarBrakeHold @42 :Bool;  # paired carState is in the brake-only Prius radar hold
+  forceExperimental @43 :Bool;  # Mazda GEN2: the stalk sits at the closest distance setting, demanding experimental mode
 
   struct ToyotaCruise {
     version @0 :UInt16;

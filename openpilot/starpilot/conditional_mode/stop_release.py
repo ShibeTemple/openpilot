@@ -14,6 +14,10 @@ CLEAR_DWELL_NS = 500_000_000
 MIN_TURN_PATH_M = 45.0
 MIN_TURN_FORWARD_M = 36.0
 MIN_TURN_LEAD_GAP_M = 4.0
+LEAD_PASS_MARGIN_M = 20.0  # Plan must pass the departing lead's current spot by this much.
+LEAD_MIN_GAP_M = 1.0       # CX-30 stops under blended ACC rest closer than 6.3 m
+MODEL_SPEED_FLOOR_MPS = -0.2
+MODEL_GO_ACCEL = 0.1
 
 
 def _supported(cp):
@@ -53,7 +57,7 @@ class StoppedLeadRelease:
           planner.mpc.solution_status != 0 or type(planner.output_should_stop) is not bool or
           not math.isfinite(planner.output_a_target) or
           planner.force_stop_plan.forcing or planner.force_stop_plan.should_stop or
-          model.action.shouldStop or not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration < .3):
+          model.action.shouldStop or not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration < MODEL_GO_ACCEL):
         self.reset()
         return False
       extent = _standstill_path_extent(model)
@@ -73,7 +77,7 @@ class StoppedLeadRelease:
       prefix_noise = cp.carFingerprint == 'TESLA_MODEL_Y' and min(model.position.x) >= -.03
       prefix_min_velocity = -.09 if turning else -.08
       if (len(velocities) != 33 or len(times) != 33 or
-          not all(math.isfinite(v) and (prefix_min_velocity if prefix_noise and t < .2 else -.05) <= v <= 100.
+          not all(math.isfinite(v) and (prefix_min_velocity if prefix_noise and t < .2 else MODEL_SPEED_FLOOR_MPS) <= v <= 100.
                   for v, t in zip(velocities, times, strict=True))):
         self.reset()
         return False
@@ -82,7 +86,7 @@ class StoppedLeadRelease:
         self.reset()
         return False
       leads = [(slot, lead) for slot, lead in enumerate((sm['radarState'].leadOne, sm['radarState'].leadTwo)) if lead.present]
-      minimum_gap = MIN_TURN_LEAD_GAP_M if turning else 6.3
+      minimum_gap = MIN_TURN_LEAD_GAP_M if turning else LEAD_MIN_GAP_M
       if not leads or any(lead.radar and lead.radarTrackId < 0 or not all(math.isfinite(v) for v in
           (lead.dRel, lead.vLead, lead.aLeadK, lead.yRel, lead.modelProb)) or
           not minimum_gap <= lead.dRel <= 18. or lead.vLead < .6 or lead.aLeadK < -.15 or

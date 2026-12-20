@@ -165,6 +165,10 @@ class FeatureSettingsView:
             bounds = rl.Rectangle(left + 28, y + 2, 2098 - left, FEATURE_ROW_HEIGHT - 8)
             draw_rounded_fill(bounds, ACTIVE_ROW_BG, radius_px=12)
             draw_rounded_stroke(bounds, ACTIVE_ROW_BORDER, radius_px=12)
+          if row.accent is not None:  # Bradley's menu: status rows tinted green / yellow / red
+            bounds = rl.Rectangle(left + 28, y + 2, 2098 - left, FEATURE_ROW_HEIGHT - 8)
+            draw_rounded_fill(bounds, rl.Color(*row.accent, 46), radius_px=12)
+            draw_rounded_stroke(bounds, rl.Color(*row.accent, 255), radius_px=12)
           rl.draw_line(left + 55, y + FEATURE_ROW_HEIGHT - 3, 2094, y + FEATURE_ROW_HEIGHT - 3, ROW_SEPARATOR)
           if rows_state.page == "sounds:overview" or row.presets and not rows_state.editor:
             self._value_summary(row, y, left)

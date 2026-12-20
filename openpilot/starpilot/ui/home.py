@@ -171,8 +171,13 @@ class HomeView:
       outside_rounded_border(rect, 0.3, 10, 2, rl.Color(255, 255, 255, 85))
       line = self._measure(label, FontRole.SEMI_BOLD, 35).height
       for text, top in ((label, y + 63 - line), (value, y + 63)):  # two lines centered on the 126 px card
-        width = self._measure(text, FontRole.SEMI_BOLD, 35).width
-        self._text(text, FontRole.SEMI_BOLD, 35, 52 + (218 - width) / 2, top)
+        size = 35
+        measured = self._measure(text, FontRole.SEMI_BOLD, size)
+        if measured.width > 206:  # Bradley's menu: longer Bradley Connect states shrink to fit the tile
+          size = max(24, int(size * 206 / measured.width))
+          measured = self._measure(text, FontRole.SEMI_BOLD, size)
+        self._text(text, FontRole.SEMI_BOLD, size, 52 + (218 - measured.width) / 2,
+                   top + (line - measured.height) / 2)
     if state.recording_audio:
       rl.draw_rectangle_rounded(rl.Rectangle(170, 245, 75, 40), 1, 10, rl.Color(201, 34, 49, 255))
       self._icon("icons/microphone.png", 30, 30, 192.5, 250)

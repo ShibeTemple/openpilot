@@ -71,6 +71,7 @@ class HomeState:
   temperature_c: float | None = None
   vehicle_online: bool = True
   connection: str = "OFFLINE"
+  bradley_connect: tuple | None = None  # Bradley's menu: (line 1, line 2, level) for the CONNECT tile
   bluetooth: str = ""
   gpu_present: bool = False
   gpu_active: bool = False

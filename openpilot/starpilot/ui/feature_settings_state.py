@@ -128,6 +128,7 @@ class FeatureRow:
   coordinate_locked: bool | None = None
   learning_eligible: bool | None = None
   level: SettingLevel | None = None  # None inherits the containing category.
+  accent: tuple[int, int, int] | None = field(default=None, compare=False, repr=False)  # Bradley's menu: status tint
 
 
 @dataclass(frozen=True)

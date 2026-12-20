@@ -130,7 +130,7 @@ class StarPilotSettingsAdapterLarge(Widget):
           action.left_button, action.right_button) if button.is_visible)
       elif isinstance(action, MultipleButtonAction):
         choices = tuple(_resolve_value(text) for text in action.buttons)
-        value = choices[action.selected_button]
+        value = choices[action.selected_button] if action.selected_button >= 0 else ""  # Bradley's menu: none selected
       elif isinstance(action, InitialCruiseSpeedControl):
         choices, index = action.display_options()
         value = choices[index]
@@ -139,7 +139,13 @@ class StarPilotSettingsAdapterLarge(Widget):
         buttons = ((tr(action._state.value), action._state != SshKeyActionState.LOADING),)
       else:
         enabled = False
-      rows.append(FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons))
+      row = FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons)
+      if choices and getattr(item, "show_all_choices", False):  # Bradley's menu: one button per choice, not 3 quick picks
+        row = FeatureRow(key, row.label, value, choices=choices, available=enabled, actions=buttons,
+                         presets=tuple((choice, choice) for choice in choices), page=key)
+      if getattr(item, "bradley_row", None) is not None:  # Bradley's menu: status rows set their detail and tint
+        row = item.bradley_row(row)
+      rows.append(row)
     return self._state(page, rows)
 
   def _state(self, page, rows):
@@ -233,14 +239,16 @@ class StarPilotSettingsAdapterLarge(Widget):
       change = value_request(state, request) if state.editor else None
       if change is not None:
         index = row.choices.index(change.value)
-        if self.title == "Toggles":
+        if self._is_native_personality(item):
           self.panel.request_personality(index)
         else:
           action.set_selected_button(index)
           if action.callback is not None:
             action.callback(index)
       return
-    if self.title == "Toggles" and request.kind == "change":
+    # Only the Toggles panel's own personality selector and param toggles go through its guarded request paths.
+    # Rows other code adds to that page (e.g. Bradley's menu) fall through to the generic handling below.
+    if request.kind == "change" and (self._is_native_personality(item) or self._is_native_toggle(item)):
       if isinstance(action, MultipleButtonAction):
         self.panel.request_personality((action.selected_button + request.direction) % len(action.buttons))
       elif isinstance(action, ToggleAction):
@@ -274,6 +282,12 @@ class StarPilotSettingsAdapterLarge(Widget):
           item.callback()
       elif item.callback is not None:
         item.callback()
+
+  def _is_native_personality(self, item) -> bool:
+    return self.title == "Toggles" and item is getattr(self.panel, "_long_personality_setting", None)
+
+  def _is_native_toggle(self, item) -> bool:
+    return self.title == "Toggles" and any(control is item for control in getattr(self.panel, "_toggles", {}).values())
 
   def _cycle_network(self):
     self.panel._cycle_panel()

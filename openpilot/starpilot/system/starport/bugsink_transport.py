@@ -103,6 +103,9 @@ def device_metadata():
 
 
 def configured_sender(path: Path = CONFIG_PATH, *, active=lambda: True, **sender_options):
+  from openpilot.starpilot.bradley import ghost
+  if ghost.active():
+    return None
   try:
     config = json.loads(path.read_text())
   except FileNotFoundError:

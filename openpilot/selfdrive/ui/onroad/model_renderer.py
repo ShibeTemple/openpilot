@@ -220,6 +220,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     self._draw_blind_spot_lanes()
     self._draw_lane_lines()
     self._draw_path(sm)
+    from openpilot.starpilot.ui import bradley_lookahead  # Bradley's menu
+    bradley_lookahead.draw(self, sm)  # Bradley's menu: white bar where the steering looks ahead to
     self._draw_markers()
 
   def _update_model(self, lead, path_x_array, *, update_lane_geometry: bool = True):
