@@ -5,7 +5,7 @@ section at the top of the Toggles page. The single hook is in starpilot/ui/runti
 The pedal-owner bar at the bottom of the onroad status edge is drawn from starpilot/ui/onroad.py (same tag).
 
 The front page holds the choices that matter every time: driving mode, steering tune, driver monitoring. Everything else
-is in one of the GROUPS, folded until opened. In every list, a setting that does nothing in the selected mode is hidden
+is on the page of one of the GROUPS. In every list, a setting that does nothing in the selected mode is hidden
 (bradley.setting_applies) and keeps its value. To add a setting: bradley.DEFAULTS, applied.NAMES, DESCRIPTIONS, GROUPS.
 Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comparisons are ON/OFF lists.
 """
@@ -135,9 +135,9 @@ LIVE_SETTINGS = (bradley.FOLLOW_FROM_CAR, bradley.STEER_COLUMN, bradley.CAR_BARS
 # (title, icon, what is inside, settings). The learned-values rows are added to Steering in bradley_menu_items.
 STEERING, SPEED, SCREEN = "Steering Options", "Speed & Stop Options", "Screen Options"
 GROUPS = (
-  (STEERING, "chffr_wheel.png", "What the selected tune has learned, and steering extras.",
+  (STEERING, "chffr_wheel.png", "Learned values, friction and steering feel.",
    (bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE)),
-  (SPEED, "speed_limit.png", "Gas/brake tune, following, stops, curves and the stock MRCC gesture.",
+  (SPEED, "speed_limit.png", "Gas and brake tune, following, stops and curves.",
    (bradley.GEN2_LONG_TUNE, bradley.CLOSE_FOLLOW, bradley.FOLLOW_FROM_CAR, bradley.STALK_EXPERIMENTAL,
     bradley.BLENDED_FROGPILOT_STOP, bradley.OP10_CURVE_SLOWDOWN, bradley.STOCK_CRUISE_GESTURE, bradley.TIRE_CORRECTION)),
   (SCREEN, "monitoring.png", "What is drawn while driving.",
@@ -221,7 +221,6 @@ DM_DESCRIPTION = (
 
 # what the menu shows, read from disk at most twice a second (rows are read every frame)
 _shown_cache = {"t": -10.0, "settings": dict(bradley.DEFAULTS), "mode": bradley.MODE_STARPILOT, "notes": {}}
-_open_groups: set[str] = set()
 _syncs: list = []  # one per choice and toggle: puts its button where the saved setting is
 
 
@@ -431,32 +430,22 @@ def _toggle_row(key: str, icon: str) -> ListItem:
   return item
 
 
-def _group_rows(title: str, icon: str, description: str, keys: tuple, extra=()) -> list[ListItem]:
-  """A row that folds its settings in and out. Settings that do nothing in the selected mode stay hidden."""
-  def toggle() -> None:
-    _open_groups.symmetric_difference_update((title,))
-
-  def hidden() -> str:
+def _group_row(title: str, icon: str, description: str, keys: tuple, extra=()) -> ListItem:
+  """A row that opens its settings on their own page (starpilot_settings_adapter_large.py reads item.submenu). Settings
+  that do nothing in the selected mode are left out of it."""
+  def unused() -> str:
     names = [applied.NAMES[key] for key in keys if not _applies(key)]
     mode = bradley.MODE_LABELS[_shown()["mode"]]
-    return f"<br><br><b>Hidden, no effect in {mode} with this tune:</b> {', '.join(names)}." if names else ""
+    return f"<br><br><b>Not shown, no effect in {mode} with this tune:</b> {', '.join(names)}." if names else ""
 
-  def summary() -> str:
-    off = sum(not _applies(key) for key in keys)
-    return f"{len(keys) + len(extra) - off} settings" + (f", {off} hidden in this mode" if off else "")
-
-  header = button_item(lambda: tr(title), lambda: tr("HIDE") if title in _open_groups else tr("SHOW"),
-                       lambda: tr(description) + hidden(), callback=toggle)
-  header.action_item.set_value(summary)
-  rows = [header]
-  for item in extra:
-    item.set_visible(lambda: title in _open_groups)
-    rows.append(item)
+  row = button_item(lambda: tr(title), lambda: tr("OPEN"), lambda: tr(description) + unused())
+  row.action_item.set_value(lambda: tr(description))
+  row.submenu = list(extra)
   for key in keys:
     item = _toggle_row(key, icon)
-    item.set_visible(lambda key=key: title in _open_groups and _applies(key))
-    rows.append(item)
-  return rows
+    item.set_visible(lambda key=key: _applies(key))
+    row.submenu.append(item)
+  return row
 
 
 # ---- comparison table, opened by tapping the menu header -----------------------------------------------------------
@@ -831,7 +820,7 @@ def bradley_menu_items() -> list:
     scarab_item(),
   ]
   for title, icon, description, keys in GROUPS:
-    items += _group_rows(title, icon, description, keys, extra=(learned, reset) if title == STEERING else ())
+    items.append(_group_row(title, icon, description, keys, extra=(learned, reset) if title == STEERING else ()))
   return items
 
 

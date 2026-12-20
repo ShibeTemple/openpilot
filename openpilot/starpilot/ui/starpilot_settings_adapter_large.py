@@ -28,6 +28,8 @@ class StarPilotSettingsAdapterLarge(Widget):
     self.view.pressed_action = lambda state: self.input.pressed_action(state) if self.active and self.enabled else None
     self.scroll = 0
     self.edit_key: str | None = None
+    self.submenu = None  # Bradley's menu: the row whose own page (item.submenu) is open
+    self.parent_scroll = 0  # Bradley's menu
     self.active = False
     self.sidebar_expanded = True
     self.origin = (0, 0)
@@ -37,6 +39,7 @@ class StarPilotSettingsAdapterLarge(Widget):
   def show_event(self):
     self.scroll = 0
     self.edit_key = None
+    self.submenu = None  # Bradley's menu
     self.active = True
     self.input.cancel()
     self.view.reset()
@@ -72,9 +75,19 @@ class StarPilotSettingsAdapterLarge(Widget):
       if child is self.panel._wifi_panel and child.state in (UIState.NEEDS_AUTH, UIState.SHOW_FORGET_CONFIRM):
         child._render(self.rect)
     else:
-      for item in self.panel._scroller._items:
+      for item in self._page_items():
         if item.action_item is not None:
           item.action_item._update_state()
+
+  def _page_items(self):
+    return self.panel._scroller._items if self.submenu is None else self.submenu.submenu  # Bradley's menu
+
+  def _open_submenu(self, item):
+    """Bradley's menu: open a row's own page, or with None go back to where its parent was scrolled."""
+    self.parent_scroll, self.scroll = (self.scroll, 0) if item is not None else (0, self.parent_scroll)
+    self.submenu = item
+    self.input.cancel()
+    self.view.reset()
 
   def snapshot(self):
     if self.title == "Developer":
@@ -110,7 +123,9 @@ class StarPilotSettingsAdapterLarge(Widget):
         return self._state(page, rows)
       items = self.panel._advanced_panel._scroller._items
     else:
-      items = self.panel._scroller._items
+      items = self._page_items()
+      if self.submenu is not None:  # Bradley's menu
+        page += f":{id(self.submenu)}"
     for item in items:
       if not item.is_visible:
         continue
@@ -150,7 +165,8 @@ class StarPilotSettingsAdapterLarge(Widget):
 
   def _state(self, page, rows):
     self.scroll = feature_scroll(self.scroll, 0, len(rows))
-    state = FeatureSettingsState(page=page, title=self.title, parent_title="Settings", rows=tuple(rows), scroll=self.scroll,
+    title, parent = (self.title, "Settings") if self.submenu is None else (self.submenu.title, self.title)  # Bradley's menu
+    state = FeatureSettingsState(page=page, title=title, parent_title=parent, rows=tuple(rows), scroll=self.scroll,
                                  sidebar_expanded=self.sidebar_expanded)
     return value_editor_state(state, self.edit_key)
 
@@ -196,6 +212,8 @@ class StarPilotSettingsAdapterLarge(Widget):
         self.edit_key = None
         self.input.cancel()
         self.view.reset()
+      elif self.submenu is not None:  # Bradley's menu
+        self._open_submenu(None)
       elif isinstance(self.panel, NetworkUI) and self.panel._current_panel == PanelType.ADVANCED:
         self._cycle_network()
       else:
@@ -222,6 +240,9 @@ class StarPilotSettingsAdapterLarge(Widget):
         gui_app.push_widget(ConfirmDialog(f"{row.label}\n{row.value}", tr("OK"), cancel_text=""))
       return
     if item is None:
+      return
+    if request.kind == "action" and getattr(item, "submenu", None) is not None:  # Bradley's menu
+      self._open_submenu(item)
       return
     action = item.action_item
     if isinstance(action, InitialCruiseSpeedControl) and request.kind in ("change", "action"):
