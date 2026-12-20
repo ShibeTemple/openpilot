@@ -14,15 +14,21 @@ CLEAR_DWELL_NS = 500_000_000
 MIN_TURN_PATH_M = 45.0
 MIN_TURN_FORWARD_M = 36.0
 MIN_TURN_LEAD_GAP_M = 4.0
-LEAD_PASS_MARGIN_M = 20.0  # Plan must pass the departing lead's current spot by this much.
-LEAD_MIN_GAP_M = 1.0       # CX-30 stops under blended ACC rest closer than 6.3 m
-MODEL_SPEED_FLOOR_MPS = -0.2
-MODEL_GO_ACCEL = 0.1
+LEAD_MIN_GAP_M = 6.3
+MODEL_SPEED_FLOOR_MPS = -0.05
+MODEL_GO_ACCEL = 0.3
+
+# Measured on the CX-30 only (Bradley's drives); every other car keeps the values above.
+CX30 = 'MAZDA_CX_30'
+CX30_LEAD_PASS_MARGIN_M = 20.0  # Plan must pass the departing lead's current spot by this much.
+CX30_LEAD_MIN_GAP_M = 1.0       # stops under blended ACC rest closer than 6.3 m
+CX30_MODEL_SPEED_FLOOR_MPS = -0.2
+CX30_MODEL_GO_ACCEL = 0.1
 
 
 def _min_release_extent_m(commit_distance_m, leads):
-  """Shortest model path that still proves the committed stop is behind us when a corroborated lead departs."""
-  return max(commit_distance_m, max(lead.dRel for lead in leads) + LEAD_PASS_MARGIN_M) + STOP_MODEL_RELEASE_MARGIN_M
+  """CX-30: shortest model path that still proves the committed stop is behind us when a corroborated lead departs."""
+  return max(commit_distance_m, max(lead.dRel for lead in leads) + CX30_LEAD_PASS_MARGIN_M) + STOP_MODEL_RELEASE_MARGIN_M
 
 
 def _supported(cp):
@@ -47,6 +53,10 @@ class StoppedLeadRelease:
   def sample(self, sm, cp, planner, detector, *, now_ns, drive_id):
     try:
       car, model, control = sm['carState'], sm['modelV2'], sm['carControl']
+      cx30 = cp.carFingerprint == CX30
+      go_accel = CX30_MODEL_GO_ACCEL if cx30 else MODEL_GO_ACCEL
+      speed_floor = CX30_MODEL_SPEED_FLOOR_MPS if cx30 else MODEL_SPEED_FLOOR_MPS
+      lead_min_gap = CX30_LEAD_MIN_GAP_M if cx30 else LEAD_MIN_GAP_M
       if (not _supported(cp) or type(now_ns) is not int or type(drive_id) is not int or not 0 < drive_id < now_ns or
           not detector.committed or not detector.standstill_committed or detector.standstill_reason == 'sign' or
           not all(sm.valid[name] and sm.alive[name] and drive_id < sm.logMonoTime[name] <= now_ns and
@@ -62,7 +72,7 @@ class StoppedLeadRelease:
           planner.mpc.solution_status != 0 or type(planner.output_should_stop) is not bool or
           not math.isfinite(planner.output_a_target) or
           planner.force_stop_plan.forcing or planner.force_stop_plan.should_stop or
-          model.action.shouldStop or not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration < MODEL_GO_ACCEL):
+          model.action.shouldStop or not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration < go_accel):
         self.reset()
         return False
       extent = _standstill_path_extent(model)
@@ -73,7 +83,10 @@ class StoppedLeadRelease:
           turn_displacement = y[-1] - y[0]
           turning = (turn_displacement * (-1 if car.leftBlinker else 1) >= 3. and
                      sum(math.hypot(b - a, d - c) for a, b, c, d in zip(x, x[1:], y, y[1:], strict=False)) >= MIN_TURN_PATH_M)
-      if extent is None or (turning and extent < max(MIN_TURN_FORWARD_M, detector.commit_distance_m + STOP_MODEL_RELEASE_MARGIN_M)):
+      minimum_extent = MIN_TURN_FORWARD_M if turning else FROZEN_RAW_STOP_DISTANCE_M + STOP_MODEL_RELEASE_MARGIN_M
+      # The CX-30's straight path is checked against the departing lead below instead.
+      if extent is None or ((turning or not cx30) and
+                            extent < max(minimum_extent, detector.commit_distance_m + STOP_MODEL_RELEASE_MARGIN_M)):
         self.reset()
         return False
       velocities, times = tuple(model.velocity.x), tuple(ModelConstants.T_IDXS)
@@ -81,7 +94,7 @@ class StoppedLeadRelease:
       prefix_noise = cp.carFingerprint == 'TESLA_MODEL_Y' and min(model.position.x) >= -.03
       prefix_min_velocity = -.09 if turning else -.08
       if (len(velocities) != 33 or len(times) != 33 or
-          not all(math.isfinite(v) and (prefix_min_velocity if prefix_noise and t < .2 else MODEL_SPEED_FLOOR_MPS) <= v <= 100.
+          not all(math.isfinite(v) and (prefix_min_velocity if prefix_noise and t < .2 else speed_floor) <= v <= 100.
                   for v, t in zip(velocities, times, strict=True))):
         self.reset()
         return False
@@ -90,14 +103,14 @@ class StoppedLeadRelease:
         self.reset()
         return False
       leads = [(slot, lead) for slot, lead in enumerate((sm['radarState'].leadOne, sm['radarState'].leadTwo)) if lead.present]
-      minimum_gap = MIN_TURN_LEAD_GAP_M if turning else LEAD_MIN_GAP_M
+      minimum_gap = MIN_TURN_LEAD_GAP_M if turning else lead_min_gap
       if not leads or any(lead.radar and lead.radarTrackId < 0 or not all(math.isfinite(v) for v in
           (lead.dRel, lead.vLead, lead.aLeadK, lead.yRel, lead.modelProb)) or
           not minimum_gap <= lead.dRel <= 18. or lead.vLead < .6 or lead.aLeadK < -.15 or
           abs(lead.yRel) > 1. for _, lead in leads):
         self.reset()
         return False
-      if not turning and extent < _min_release_extent_m(detector.commit_distance_m, [lead for _, lead in leads]):
+      if cx30 and not turning and extent < _min_release_extent_m(detector.commit_distance_m, [lead for _, lead in leads]):
         self.reset()
         return False
       primary = leads[0][1]

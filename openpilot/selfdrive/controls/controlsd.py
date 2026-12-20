@@ -581,7 +581,7 @@ class Controls:
     # accel PID loop
     publish_takeoff_state = getattr(self.LoC, 'takeoff_starting', False)
     longitudinal_context = self.longitudinal_inputs.context(CC.longActive)
-    if CC.longActive and self.sm.valid['carOutput'] and self.sm.alive['carOutput']:
+    if CC.longActive and self.sm.valid.get('carOutput') and self.sm.alive.get('carOutput'):
       # What the car was really sent: lets a vehicle policy see another system driving the pedals (CX-30 MRCC)
       from dataclasses import replace as _replace
       longitudinal_context = _replace(longitudinal_context, sent_accel=float(self.sm['carOutput'].actuatorsOutput.accel))

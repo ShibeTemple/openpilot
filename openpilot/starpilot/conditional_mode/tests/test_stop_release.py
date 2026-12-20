@@ -34,8 +34,8 @@ from functools import lru_cache
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.radard import get_RadarState_from_vision
 from openpilot.starpilot.conditional_mode.stop import STOP_MODEL_RELEASE_MARGIN_M
-from openpilot.starpilot.conditional_mode.stop_release import (LEAD_MIN_GAP_M, LEAD_PASS_MARGIN_M, MODEL_GO_ACCEL, MODEL_SPEED_FLOOR_MPS,
-                                                                StoppedLeadRelease)
+from openpilot.starpilot.conditional_mode.stop_release import (CX30, CX30_LEAD_MIN_GAP_M, CX30_LEAD_PASS_MARGIN_M, CX30_MODEL_GO_ACCEL,
+                                                                CX30_MODEL_SPEED_FLOOR_MPS, StoppedLeadRelease)
 from openpilot.starpilot.longitudinal.tests import test_cem_green_release as green
 from openpilot.starpilot.tests.test_ford_recorded_departure import _motion_payloads, _samples
 
@@ -129,8 +129,9 @@ def _lead_following_path(sm, extent):
   model.position.x = [x * extent / max(distances) for x in distances]
 
 
-def _release_ticks(extent_from_lead, commit_distance_m=3., lead_gap_m=None, near_speed=None, model_accel=None):
-  cp = CarParams(openpilotLongitudinalControl=True, carFingerprint='MAZDA_CX30')
+def _release_ticks(extent_from_lead, commit_distance_m=3., lead_gap_m=None, near_speed=None, model_accel=None,
+                   car=CX30):
+  cp = CarParams(openpilotLongitudinalControl=True, carFingerprint=car)
   owner = StoppedLeadRelease()
   detector = SimpleNamespace(committed=True, standstill_committed=True, standstill_reason='light', commit_distance_m=commit_distance_m)
   planner = SimpleNamespace(mpc=SimpleNamespace(solution_status=0), output_should_stop=False, output_a_target=.5,
@@ -161,8 +162,19 @@ def test_lead_following_path_short_of_raw_stop_distance_releases():
   assert not any(results[:10]) and all(results[10:])
 
 
+def test_the_cx30s_values_reach_no_other_car():
+  from opendbc.car.mazda.values import CAR
+  assert CX30 == CAR.MAZDA_CX_30
+  for scenario in (dict(extent_from_lead=lambda lead_m: 45.), dict(extent_from_lead=lambda lead_m: 60., lead_gap_m=5.7),
+                   dict(extent_from_lead=lambda lead_m: 60., near_speed=-.09),
+                   dict(extent_from_lead=lambda lead_m: 60., model_accel=lambda tick: .2)):
+    assert not any(_release_ticks(**scenario, car='MAZDA_3_2019'))
+    assert any(_release_ticks(**scenario))
+  assert any(_release_ticks(lambda lead_m: 60., car='MAZDA_3_2019'))
+
+
 def test_path_that_does_not_clear_the_lead_never_releases():
-  assert not any(_release_ticks(lambda lead_m: lead_m + LEAD_PASS_MARGIN_M + STOP_MODEL_RELEASE_MARGIN_M - .5))
+  assert not any(_release_ticks(lambda lead_m: lead_m + CX30_LEAD_PASS_MARGIN_M + STOP_MODEL_RELEASE_MARGIN_M - .5))
 
 
 def test_lead_departing_from_a_close_stop_releases():
@@ -195,15 +207,15 @@ def test_gentle_model_takeoff_behind_departing_lead_releases():
 
 
 def test_model_accel_below_planner_go_never_releases():
-  assert not any(_release_ticks(lambda lead_m: 48., model_accel=lambda tick: MODEL_GO_ACCEL - .01))
+  assert not any(_release_ticks(lambda lead_m: 48., model_accel=lambda tick: CX30_MODEL_GO_ACCEL - .01))
 
 
 def test_model_planning_to_reverse_never_releases():
-  assert not any(_release_ticks(lambda lead_m: 45., near_speed=MODEL_SPEED_FLOOR_MPS - .05))
+  assert not any(_release_ticks(lambda lead_m: 45., near_speed=CX30_MODEL_SPEED_FLOOR_MPS - .05))
 
 
 def test_lead_inside_the_minimum_gap_never_releases():
-  assert not any(_release_ticks(lambda lead_m: 40., lead_gap_m=LEAD_MIN_GAP_M - .1))
+  assert not any(_release_ticks(lambda lead_m: 40., lead_gap_m=CX30_LEAD_MIN_GAP_M - .1))
 
 
 def test_committed_stop_beyond_the_lead_still_holds():

@@ -163,7 +163,7 @@ class TestLonglagd(OpenpilotTestCase):
       'version': VERSION, 'carFingerprint': "MAZDA_CX_30",
       'gas': {'delayEstimate': 0.27, 'validBlocks': 7, 'status': 'estimated'},
       'brake': {'delayEstimate': 0.9, 'validBlocks': 6, 'status': 'invalid'},
-    })
+    }, block=True)
 
     initial = retrieve_initial_lag(params, CP)
     assert initial is not None
