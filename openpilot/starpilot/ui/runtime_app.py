@@ -1654,6 +1654,8 @@ class StarShellSession(TeslaSpeedActions):
         elif self.selected == Destination.SYSTEM and (getattr(self, "display_edit_key", None) is not None or
                                                    getattr(self, "display_page", "system") == "display"):
           self._display_ui(FeatureUiAction("back"))
+        elif (native_back := getattr(self, "native_back", None)) is not None and native_back(self.selected):  # Bradley's menu
+          pass  # went up one page inside the panel
         elif self.selected != Destination.STAR:
           self.selected = Destination.STAR
         elif self._on_home is not None:
@@ -1975,6 +1977,7 @@ class StarMainLayout(MainLayout):
                              on_pairing=self._show_pairing,
                              on_destination_change=self._network_destination)
     self.star.set_request_owner(self._deliver_settings_request)
+    self.star.native_back = self._large_panel_back  # Bradley's menu
     self.star._native_favorite_actions = self._native_favorites
     self.star._publish_bookmark = self._on_bookmark_clicked
 
@@ -2047,6 +2050,11 @@ class StarMainLayout(MainLayout):
 
   def _settings_back(self) -> None:
     self.star._emit(ShellRequest("settings", SettingsAction(SettingsActionKind.CLOSE)))
+
+  def _large_panel_back(self, destination: Destination) -> bool:
+    """Bradley's menu: the sidebar's back button goes up one page inside the open panel before it leaves it."""
+    panel = self._network_bridge.presentation if destination == Destination.NETWORK else self._large_panels.get(destination)
+    return panel is not None and panel.active and panel.back_one_page()
 
   def _leave_large_panel(self) -> None:
     if self._large_destination is not None:

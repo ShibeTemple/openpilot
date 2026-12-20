@@ -429,6 +429,52 @@ def test_option_groups_open_their_own_page_and_back_returns(monkeypatch):
   assert pane.snapshot().title == "Toggles"  # leaving Settings starts at the top again
 
 
+def test_sidebar_back_button_goes_up_one_page_at_a_time(monkeypatch):
+  """With the sidebar showing, Back is StarPilot's round button there: tapped for real, through the shell's own routing."""
+  from openpilot.selfdrive.ui.layouts.settings import bradley as menu
+  from openpilot.starpilot.ui import runtime_app
+  from openpilot.starpilot.ui.feature_settings_state import FeatureUiAction
+  from openpilot.starpilot.ui.presentation import Profile
+  from openpilot.starpilot.ui.settings_state import Destination, SettingsInput, SettingsState
+  from openpilot.starpilot.ui.starpilot_settings_adapter_large import StarPilotSettingsAdapterLarge
+  from openpilot.starpilot.ui.shell import ShellMode, ShellRequest
+  from openpilot.starpilot.ui.tests.test_native_settings_pages import fake_fonts
+  monkeypatch.setattr(menu.gui_app, "font", lambda *_: menu.rl.Font())
+  items = []
+  menu.add_bradley_menu(items)
+  panel = SimpleNamespace(_scroller=SimpleNamespace(_items=items), _update_state=lambda: None,
+                          show_event=lambda: None, hide_event=lambda: None)
+  pane = StarPilotSettingsAdapterLarge(panel, fake_fonts(), "Toggles", lambda: None)
+  pane.show_event()
+  layout = SimpleNamespace(_large_panels={Destination.TOGGLES: pane}, _network_bridge=None)
+  star = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
+  star.profile, star._mode, star.selected, star._snapshot_cache = Profile.LARGE, ShellMode.SETTINGS, Destination.TOGGLES, None
+  star._on_destination_change = None
+  star.input = SimpleNamespace(cancel=lambda: None)
+  star.native_back = lambda destination: runtime_app.StarMainLayout._large_panel_back(layout, destination)
+  sidebar = SettingsInput(Profile.LARGE, lambda action: star._emit(ShellRequest("settings", action)), lambda: star.selected)
+
+  def tap_back():
+    sidebar.press(250, 160, SettingsState(sidebar_expanded=True))
+    sidebar.release(250, 160, SettingsState(sidebar_expanded=True))
+    return pane.snapshot().title, star.selected
+
+  def open_row(label, kind="action"):
+    pane._emit(FeatureUiAction(kind, next(row for row in pane.snapshot().rows if row.label == label), 0))
+    return pane.snapshot().title
+  for title in (menu.STEERING, menu.SPEED, menu.SCREEN):
+    open_row("Bradley's Menu")
+    assert open_row(title) == title
+    assert tap_back() == ("Bradley's Menu", Destination.TOGGLES)
+    assert tap_back() == ("Toggles", Destination.TOGGLES)
+  open_row("Bradley's Menu")
+  for picker in ("Driving Mode", "Driver Monitoring"):
+    assert open_row(picker, "open").startswith(picker) and pane.snapshot().editor
+    assert tap_back() == ("Bradley's Menu", Destination.TOGGLES)
+  tap_back()
+  assert tap_back()[1] == Destination.STAR  # from Toggles itself, as before
+
+
 def test_menu_marks_what_makes_openpilot10_drive_differently(monkeypatch):
   menu, rows = menu_rows(monkeypatch)
   mode, tune, dm, tire, learning = (rows[t] for t in ("Driving Mode", TUNES, DM, "27jwong Tire Speed Correction", "Learned Friction"))

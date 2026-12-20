@@ -202,6 +202,20 @@ class StarPilotSettingsAdapterLarge(Widget):
   def _handle_mouse_release(self, pos):
     self.input.release(*self._position(pos), self.snapshot(), self._touch_time)
 
+  def back_one_page(self) -> bool:
+    """Go up one page inside this panel; False at its top. Bradley's menu: the sidebar's back button uses it too."""
+    if self.edit_key is not None:
+      self.edit_key = None
+      self.input.cancel()
+      self.view.reset()
+    elif self.submenus:  # Bradley's menu
+      self._open_submenu(None)
+    elif isinstance(self.panel, NetworkUI) and self.panel._current_panel == PanelType.ADVANCED:
+      self._cycle_network()
+    else:
+      return False
+    return True
+
   def _emit(self, request):
     if not self.active:
       return
@@ -210,15 +224,7 @@ class StarPilotSettingsAdapterLarge(Widget):
       self.scroll = feature_scroll(self.scroll, request.direction, len(state.rows))
       return
     if request.kind == "back":
-      if self.edit_key is not None:
-        self.edit_key = None
-        self.input.cancel()
-        self.view.reset()
-      elif self.submenus:  # Bradley's menu
-        self._open_submenu(None)
-      elif isinstance(self.panel, NetworkUI) and self.panel._current_panel == PanelType.ADVANCED:
-        self._cycle_network()
-      else:
+      if not self.back_one_page():
         self.on_back()
       return
     row = request.row
