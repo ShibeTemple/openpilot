@@ -365,8 +365,10 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
 class ModelManager:
   def __init__(self, *, root: Path = ROOT, parked: Callable[[], bool] | None = None,
                download_allowed: Callable[[], bool] | None = None, gpu_present: Callable[[], bool] | None = None,
-               opener=urlopen, jetlink=None, refresh_catalog: bool = False):
+               opener=urlopen, jetlink=None, refresh_catalog: bool = False,
+               offroad_reason: Callable[[], str] | None = None):
     self.root, self.opener = root, opener
+    self.offroad_reason = offroad_reason
     self.refresh_catalog = refresh_catalog
     self.last_refresh_attempt: float | None = None
     self.jetlink = jetlink
@@ -665,16 +667,23 @@ class ModelManager:
                                "downloadAll": downloads, "cancel": True,
                                "jetlink": parked, "refresh": downloads, "favorites": True, "delete": parked, "randomizer": True, "exclusions": True}}
 
+  def _reason_suffix(self) -> str:
+    try:
+      reason = self.offroad_reason() if self.offroad_reason is not None else ""
+    except Exception:
+      reason = ""
+    return f" ({reason})" if reason else ""
+
   def _require_parked(self) -> None:
     if not self.parked():
-      raise ModelError("Turn the vehicle off before changing driving models")
+      raise ModelError("Turn the vehicle off before changing driving models" + self._reason_suffix())
 
   def _can_download(self) -> bool:
     return (self.download_allowed or self.parked)()
 
   def _require_download_allowed(self) -> None:
     if not self._can_download():
-      raise ModelError("Model downloads require confirmed offroad status")
+      raise ModelError("Model downloads require confirmed offroad status" + self._reason_suffix())
 
   def action(self, action: str, payload: dict) -> dict:
     if not isinstance(payload, dict):

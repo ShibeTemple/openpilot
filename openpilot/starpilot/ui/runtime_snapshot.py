@@ -29,7 +29,7 @@ from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
 from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.longitudinal.profile_runtime import read_traffic_settings
-from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, fresh_offroad, host_parked
+from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, host_parked, offroad_failure
 from openpilot.starpilot.ui.conditional_status import ConditionalDisplayProjector, ConditionalPerceptionProjector, configured_mode
 from openpilot.starpilot.ui.traffic_status import TrafficDisplayProjector
 from openpilot.starpilot.ui.drive_mode_notice import DriveModeNotice
@@ -393,6 +393,7 @@ class RuntimeSnapshotAdapter:
     self._device_offset_ns: int | None = None
     self._last_pair_offset_ns: int | None = None
     self._pair_failed = False
+    self.offroad_reason = ""  # why the last _parked() refused, for the model page's error message
     self._replay_epoch: int | None = None
 
   def _parked(self, ui: Any, pair: tuple[int, int, int] | None, *, model_download: bool = False) -> bool:
@@ -401,6 +402,7 @@ class RuntimeSnapshotAdapter:
     if pair is None:
       self._device_offset_ns = None
       self._pair_failed = True
+      self.offroad_reason = "clock pair unreadable"
       return False
     mono_now, boot_now, offset = pair
     if self._pair_failed:
@@ -416,6 +418,7 @@ class RuntimeSnapshotAdapter:
       if sm.updated["deviceState"] and int(sm.logMonoTime["deviceState"]) > self._device_after_mono_ns:
         self._device_offset_ns = offset
       if ui.started:
+        self.offroad_reason = "UI reports started"
         return False
       pandas = sm["pandaStates"]
       evidence = ParkedEvidence(
@@ -427,8 +430,10 @@ class RuntimeSnapshotAdapter:
         tuple(bool(p.ignitionLine or p.ignitionCan) for p in pandas),
       )
       allow_bench = model_download and not pandas and ui.params.get_bool("IsOffroad") is True
-      return fresh_offroad(evidence, now_mono_ns=mono_now, now_boot_ns=boot_now, allow_bench=allow_bench)
-    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, RuntimeError):
+      self.offroad_reason = offroad_failure(evidence, now_mono_ns=mono_now, now_boot_ns=boot_now, allow_bench=allow_bench)
+      return not self.offroad_reason
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, RuntimeError) as e:
+      self.offroad_reason = f"evidence unreadable ({type(e).__name__})"
       return False
 
   def invalidate_appearance(self) -> None:

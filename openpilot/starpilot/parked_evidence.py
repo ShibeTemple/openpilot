@@ -41,14 +41,19 @@ class ParkedEvidence:
   panda_ignition: tuple[bool, ...]
 
 
-def fresh_offroad(evidence: ParkedEvidence, *, now_mono_ns: int, now_boot_ns: int, allow_bench: bool = False) -> bool:
-  """Confirm effective offroad mode, including Force Offroad with ignition on."""
+def offroad_failure(evidence: ParkedEvidence, *, now_mono_ns: int, now_boot_ns: int, allow_bench: bool = False) -> str:
+  """Why fresh_offroad() refuses, or "" when it confirms. Named so the model page can say which check failed."""
   e = evidence
-  if (not e.manager_offroad or not all((e.device_seen, e.device_alive, e.device_valid)) or
-      e.device_started or e.device_boot_minus_mono_at_recv_ns is None or
-      min(e.device_stamp_mono_ns, e.device_recv_mono_ns) <= 0 or
-      e.device_stamp_mono_ns <= e.device_after_mono_ns):
-    return False
+  if not e.manager_offroad:
+    return "UI reports started"
+  if not all((e.device_seen, e.device_alive, e.device_valid)):
+    return f"deviceState seen={e.device_seen} alive={e.device_alive} valid={e.device_valid}"
+  if e.device_started:
+    return "deviceState reports started"
+  if e.device_boot_minus_mono_at_recv_ns is None:
+    return "deviceState clock offset not captured yet"
+  if min(e.device_stamp_mono_ns, e.device_recv_mono_ns) <= 0 or e.device_stamp_mono_ns <= e.device_after_mono_ns:
+    return "no deviceState since the clock barrier"
   device_mono_age = now_mono_ns - e.device_stamp_mono_ns
   device_boot_age = now_boot_ns - (e.device_stamp_mono_ns + e.device_boot_minus_mono_at_recv_ns)
   panda_boot_age = now_boot_ns - e.panda_stamp_boot_ns
@@ -59,10 +64,21 @@ def fresh_offroad(evidence: ParkedEvidence, *, now_mono_ns: int, now_boot_ns: in
   has_panda = bool(e.panda_ignition)
   # A stale Panda report is not evidence that the device is on a bench.
   bench = allow_bench and not has_panda and (not e.panda_seen or fresh_panda)
-  return (0 <= device_mono_age <= DEVICE_TTL_NS and
-          -RESUME_SKEW_NS <= device_boot_age <= DEVICE_TTL_NS and
-          0 <= device_receipt_age <= DEVICE_TTL_NS and
-          (fresh_panda and has_panda or bench))
+  if not (0 <= device_mono_age <= DEVICE_TTL_NS and -RESUME_SKEW_NS <= device_boot_age <= DEVICE_TTL_NS and
+          0 <= device_receipt_age <= DEVICE_TTL_NS):
+    return (f"deviceState stale (age {device_mono_age / 1e6:.0f} ms, boot age {device_boot_age / 1e6:.0f} ms, " +
+            f"receipt age {device_receipt_age / 1e6:.0f} ms)")
+  if not (fresh_panda and has_panda or bench):
+    if not has_panda and not allow_bench:
+      return "no panda in pandaStates"
+    return (f"pandaStates not fresh (seen={e.panda_seen} alive={e.panda_alive} valid={e.panda_valid}, " +
+            f"boot age {panda_boot_age / 1e6:.0f} ms, receipt age {panda_receipt_age / 1e6:.0f} ms)")
+  return ""
+
+
+def fresh_offroad(evidence: ParkedEvidence, *, now_mono_ns: int, now_boot_ns: int, allow_bench: bool = False) -> bool:
+  """Confirm effective offroad mode, including Force Offroad with ignition on."""
+  return not offroad_failure(evidence, now_mono_ns=now_mono_ns, now_boot_ns=now_boot_ns, allow_bench=allow_bench)
 
 
 def fresh_parked(evidence: ParkedEvidence, *, now_mono_ns: int, now_boot_ns: int) -> bool:

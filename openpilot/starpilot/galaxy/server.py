@@ -595,7 +595,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         from openpilot.common.params import Params
         from openpilot.starpilot.models.manager import ModelManager
         authority = context_source(Params())
-        model_manager_source = ModelManager(parked=authority.parked, refresh_catalog=True)
+        from openpilot.starpilot.models.offroad_gate import ModelOffroadGate
+        # model files only matter when modeld starts; IsOffroad (manager) is enough here, see offroad_gate.py
+        gate = ModelOffroadGate(authority.parked, params=Params())
+        model_manager_source = ModelManager(parked=gate, refresh_catalog=True, offroad_reason=gate.reason)
         server.model_authority = authority
       server.model_manager_source = model_manager_source
       return model_manager_source

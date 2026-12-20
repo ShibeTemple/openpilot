@@ -1003,7 +1003,15 @@ class StarShellSession(TeslaSpeedActions):
   def _model_manager(self):
     if getattr(self, 'model_manager', None) is None:
       from openpilot.starpilot.models.manager import ModelManager
-      self.model_manager = ModelManager(parked=self.confirmed_offroad, download_allowed=self.adapter.model_download_allowed, refresh_catalog=True)
+      from openpilot.starpilot.models.offroad_gate import ModelOffroadGate
+      # Model files only matter when modeld starts (onroad), so "not driving" is enough here; see offroad_gate.py
+      not_started = lambda: ui_state.is_offroad() and not ui_state.sm["deviceState"].started
+      parked = ModelOffroadGate(self.confirmed_offroad, not_started=not_started, params=ui_state.params)
+      download = ModelOffroadGate(self.adapter.model_download_allowed, not_started=not_started, params=ui_state.params)
+
+      def reason() -> str:
+        return " · ".join(r for r in (download.reason() or parked.reason(), getattr(self.adapter, "offroad_reason", "")) if r)
+      self.model_manager = ModelManager(parked=parked, download_allowed=download, refresh_catalog=True, offroad_reason=reason)
     return self.model_manager
 
   def model_manager_snapshot(self, fresh: bool = False):
