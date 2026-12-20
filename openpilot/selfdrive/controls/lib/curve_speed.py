@@ -9,8 +9,9 @@ LOOKAHEAD_TIME = 6.0
 
 
 class CurveSpeed:
-  def __init__(self, dt):
+  def __init__(self, dt, max_lat_accel: float = MAX_LAT_ACCEL):
     self.dt = dt
+    self.max_lat_accel = max_lat_accel
     self.accel_offset = 0.0
 
   def reset(self):
@@ -23,7 +24,7 @@ class CurveSpeed:
     for t, v, yaw_rate in zip(model.position.t, model.velocity.x, model.orientationRate.z, strict=False):
       # lat_accel = v * yaw_rate - ACCELERATION_DUE_TO_GRAVITY * (roll + predicted_roll)
       lat_accel = v * yaw_rate - ACCELERATION_DUE_TO_GRAVITY * roll
-      if t < LOOKAHEAD_TIME and abs(lat_accel) >= MAX_LAT_ACCEL:
+      if t < LOOKAHEAD_TIME and abs(lat_accel) >= self.max_lat_accel:
         target = -MAX_ACCEL_OFFSET
         break
     max_step = MAX_OFFSET_JERK * self.dt

@@ -159,6 +159,10 @@ OP10_CALM_TUNE_DESCRIPTION = (
   "friction threshold 0.25 (from 0.2), JERK_GAIN 0.2 (from 0.3), and jerk LPF cutoff 0.6 Hz (from 1.2 Hz). "
   "Off by default for identical upstream OP 1.0 behavior."
 )
+OP10_CURVE_SLOWDOWN_DESCRIPTION = (
+  "Lowers OP 1.0's CurveSpeed threshold from 2.8 to 1.6 m/s^2 so the planner slows slightly for harder curves "
+  "above 30 mph. Off by default; shared CurveSpeed constant is unchanged."
+)
 OPENPILOT_10_DESCRIPTION = (
   "Scarab drives, running openpilot 1.0's own code with no StarPilot rules added: its controls, planner, " +
   "lead-car detection and lane changes. openpilot has gas and brake at all times; MRCC never takes over." +
@@ -843,6 +847,13 @@ def bradley_menu_items() -> list:
                      callback=lambda state, h=calm_holder: _toggle_callback(h["item"], bradley.OP10_CALM_TUNE, state))
   calm_holder["item"] = calm
   items.append(calm)
+  curve_holder = {}
+  curve = toggle_item(lambda: _op10_title(bradley.OP10_CURVE_SLOWDOWN, "OP 1.0 Curve Slowdown"),
+                      lambda: _op10_description(bradley.OP10_CURVE_SLOWDOWN, tr(OP10_CURVE_SLOWDOWN_DESCRIPTION + RESTART_NOTE)),
+                      settings[bradley.OP10_CURVE_SLOWDOWN], icon="speed_limit.png",
+                      callback=lambda state, h=curve_holder: _toggle_callback(h["item"], bradley.OP10_CURVE_SLOWDOWN, state))
+  curve_holder["item"] = curve
+  items.append(curve)
   items.append(scarab_item())
 
   mode_holder = {}

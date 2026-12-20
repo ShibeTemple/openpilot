@@ -26,7 +26,7 @@ DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY
               bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
               bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
               bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING, bradley.OPENPILOT_10,
-              bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE)
+              bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE, bradley.OP10_CURVE_SLOWDOWN)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
 CURRENT, NEXT_DRIVE, PENDING, RESTART, REBOOT = "current", "next_drive", "pending", "restart", "reboot"
@@ -48,6 +48,7 @@ NAMES = {
   bradley.OPENPILOT_10: "openpilot 1.0 Profile",
   bradley.OP10_LEARNING: "openpilot 1.0 Learning Mode",
   bradley.OP10_CALM_TUNE: "OP 1.0 Calm Steering Tune",
+  bradley.OP10_CURVE_SLOWDOWN: "OP 1.0 Curve Slowdown",
   "long_mode": "Longitudinal Control",
 }
 
@@ -190,7 +191,8 @@ def drive_changes(current: dict, used: dict) -> list[str]:
   changes = []
   for key in (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY,
               bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP, bradley.OPENPILOT_10, bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE):
+              bradley.BLENDED_FROGPILOT_STOP, bradley.OPENPILOT_10, bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE,
+              bradley.OP10_CURVE_SLOWDOWN):
     if key in used and used[key] != current[key]:
       changes.append(_describe(key, used[key], current[key]))
   if bradley.MRCC_ONLY in used and _long_mode(used) != _long_mode(current):

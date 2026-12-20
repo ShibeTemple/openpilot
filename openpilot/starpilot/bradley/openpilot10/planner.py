@@ -9,7 +9,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.starpilot.bradley.openpilot10.accel_boost import AccelBoost
-from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed, MAX_LAT_ACCEL as CURVE_SPEED_MAX_LAT_ACCEL
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.starpilot.bradley.openpilot10.mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.starpilot.bradley.openpilot10.mpc import T_IDXS as T_IDXS_MPC
@@ -22,6 +22,7 @@ J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+CURVE_SLOWDOWN_LAT_ACCEL = 1.6
 
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
@@ -33,13 +34,18 @@ def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_
 
 
 class LongitudinalPlanner:
-  def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
+  def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL, *, curve_slowdown: bool | None = None):
     self.CP = CP
     self.mpc = LongitudinalMpc(dt=dt)
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
-    self.curve_speed = CurveSpeed(dt)
+    if curve_slowdown is None:
+      from opendbc.car.mazda.bradley import openpilot10_curve_slowdown
+      curve_slowdown = openpilot10_curve_slowdown(CP)
+    self.curve_slowdown = bool(curve_slowdown)
+    max_lat_accel = CURVE_SLOWDOWN_LAT_ACCEL if self.curve_slowdown else CURVE_SPEED_MAX_LAT_ACCEL
+    self.curve_speed = CurveSpeed(dt, max_lat_accel=max_lat_accel)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
