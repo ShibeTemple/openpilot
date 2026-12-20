@@ -78,6 +78,9 @@ OP10_LEARNING = "BradleyOp10Learning"
 OP10_CALM_TUNE = "BradleyOp10CalmTune"
 # Optional OP 1.0 curve slowdown (cx30-steering-handoff.md): lowers OP 1.0 planner CurveSpeed threshold 2.8 -> 1.6 m/s^2.
 OP10_CURVE_SLOWDOWN = "BradleyOp10CurveSlowdown"
+# Model page offroad bypass: lets the model page select, download and delete driving models without the parked check
+# (openpilot/starpilot/models/offroad_gate.py). Model files only take effect when modeld next starts. Off by default.
+MODEL_OFFROAD_BYPASS = "BradleyModelOffroadBypass"
 OP10 = "openpilot10"  # its lateral profile: the car values, and its own learned-value slot
 # Scarab: OP10's values plus everything cx30-steering-handoff.md measured for the Scarab model: the three calm
 # constants of OP10_CALM_TUNE and a fixed total steer delay. The openpilot 1.0 switch selects it.
@@ -172,6 +175,7 @@ DEFAULTS = {
   OP10_LEARNING: False,
   OP10_CALM_TUNE: False,
   OP10_CURVE_SLOWDOWN: False,
+  MODEL_OFFROAD_BYPASS: False,
 }
 # on/off lateral toggles used before 2026-12-02 (True = 27jwong, False = MoreTore)
 LEGACY_LATERAL_KEYS = ("JwongLateralTune", "JwongSteerDelay")

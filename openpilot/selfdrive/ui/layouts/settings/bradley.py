@@ -130,12 +130,17 @@ DESCRIPTIONS = {
   bradley.OP10_CURVE_SLOWDOWN: (
    "OP 1.0's planner slows a little for harder curves above 30 mph, from 1.6 m/s² of cornering instead of 2.8. " +
    "<b>OFF</b> = as upstream."),
+  bradley.MODEL_OFFROAD_BYPASS: (
+   "Lets the driving model page select, download and delete models without checking that the car is offroad. " +
+   "A model change only takes effect when openpilot next starts driving, so it never swaps the model mid-drive. " +
+   "<b>OFF</b> = the page asks for offroad status (openpilot not started)."),
 }
 # read live by the UI; every other setting restarts openpilot when changed with the car on
-LIVE_SETTINGS = (bradley.FOLLOW_FROM_CAR, bradley.STEER_COLUMN, bradley.CAR_BARS, bradley.INFO_LINE, bradley.LOOKAHEAD_BAR)
+LIVE_SETTINGS = (bradley.FOLLOW_FROM_CAR, bradley.STEER_COLUMN, bradley.CAR_BARS, bradley.INFO_LINE, bradley.LOOKAHEAD_BAR,
+                 bradley.MODEL_OFFROAD_BYPASS)
 
 # (title, icon, what is inside, settings). The learned-values rows are added to Steering in bradley_menu_items.
-STEERING, SPEED, SCREEN = "Steering Options", "Speed & Stop Options", "Screen Options"
+STEERING, SPEED, SCREEN, DEVICE = "Steering Options", "Speed & Stop Options", "Screen Options", "Device Options"
 GROUPS = (
   (STEERING, "chffr_wheel.png", "Learned values, friction and steering feel.",
    (bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE)),
@@ -144,6 +149,7 @@ GROUPS = (
     bradley.BLENDED_FROGPILOT_STOP, bradley.OP10_CURVE_SLOWDOWN, bradley.STOCK_CRUISE_GESTURE, bradley.TIRE_CORRECTION)),
   (SCREEN, "monitoring.png", "What is drawn while driving.",
    (bradley.BRADLEY_DISPLAY, bradley.CAR_BARS, bradley.INFO_LINE, bradley.STEER_COLUMN, bradley.LOOKAHEAD_BAR)),
+  (DEVICE, "settings.png", "Driving model page access.", (bradley.MODEL_OFFROAD_BYPASS,)),
 )
 
 STATUS_DESCRIPTION = (

@@ -7,6 +7,7 @@ fails parked whenever one message is late or a clock pair resets, which showed u
 confirmed offroad status" with the car off.
 
 Allowed when any of these holds:
+  * the bypass in Bradley's menu (bradley.MODEL_OFFROAD_BYPASS) is on;
   * the strict check passes;
   * the manager says offroad (IsOffroad, written by manager.py when the drive state changes) and the caller's own view
     agrees that nothing is started.
@@ -17,7 +18,12 @@ from openpilot.common.swaglog import cloudlog
 
 
 def bypass_enabled() -> bool:
-  return False
+  try:
+    from opendbc.car.mazda import bradley
+    return bool(bradley.load().get(bradley.MODEL_OFFROAD_BYPASS, False))
+  except Exception:
+    cloudlog.exception("model offroad bypass unreadable; treating it as off")
+    return False
 
 
 def manager_offroad(params=None) -> bool:

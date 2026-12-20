@@ -58,3 +58,12 @@ def test_offroad_failure_names_the_check_and_matches_fresh_offroad():
                    (dict(panda_ignition=()), "no panda")):
     reason = offroad_failure(evidence(**kw), **now)
     assert text in reason and not fresh_offroad(evidence(**kw), **now), (kw, reason)
+
+
+def test_bypass_reads_bradleys_setting(monkeypatch):
+  from opendbc.car.mazda import bradley
+  from openpilot.starpilot.models import offroad_gate
+  monkeypatch.setattr(bradley, "load", lambda: dict(bradley.DEFAULTS, **{bradley.MODEL_OFFROAD_BYPASS: True}))
+  assert offroad_gate.bypass_enabled()
+  monkeypatch.setattr(bradley, "load", lambda: dict(bradley.DEFAULTS))
+  assert not offroad_gate.bypass_enabled()

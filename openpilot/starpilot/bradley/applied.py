@@ -54,6 +54,7 @@ NAMES = {
   bradley.CAR_BARS: "Car Distance Bars",
   bradley.INFO_LINE: "Onroad Info Line",
   bradley.LOOKAHEAD_BAR: "Lookahead Bar",
+  bradley.MODEL_OFFROAD_BYPASS: "Model Page Offroad Bypass",
   "mode": "Driving Mode",
 }
 
