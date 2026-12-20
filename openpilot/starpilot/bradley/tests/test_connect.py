@@ -4,6 +4,8 @@ import stat
 
 import pytest
 
+from opendbc.car import structs
+
 from openpilot.starpilot.bradley import steerwatchd
 from openpilot.starpilot.bradley.connect import config, daemon
 
@@ -417,3 +419,98 @@ def test_only_other_sites_still_says_so(store, monkeypatch):
   monkeypatch.setattr(daemon.Client, "json", fake_json)
   with pytest.raises(RuntimeError, match="isn't Bradley Connect"):
     daemon.pair("https://example.com", "ABCD1234")
+
+
+class Sm(dict):
+  """SubMaster as the daemon uses it; on_update plays the car changing while a file is being sent."""
+  def __init__(self, started, gear="park", enabled=False, standstill=True, metered=False, network="wifi"):
+    from openpilot.cereal import log
+    device = log.DeviceState.new_message(started=started, networkType=network, networkMetered=metered)
+    super().__init__(deviceState=device, carState=structs.CarState(gearShifter=gear, standstill=standstill).as_reader(),
+                     selfdriveState=log.SelfdriveState.new_message(enabled=enabled))
+    self.seen = self.alive = self.valid = dict.fromkeys(self, True)
+    self.on_update = lambda: None
+
+  def update(self, timeout=0):
+    self.on_update()
+
+
+@pytest.mark.parametrize("car, allowed", [
+  ({"started": False}, True), ({"started": True}, True),
+  ({"started": False, "gear": "unknown", "standstill": False}, True),  # car off: carState no longer says anything
+  ({"started": True, "gear": "drive"}, False), ({"started": True, "gear": "reverse"}, False),
+  ({"started": True, "gear": "neutral"}, False), ({"started": True, "gear": "unknown"}, False),
+  ({"started": True, "standstill": False}, False), ({"started": True, "enabled": True}, False),
+  ({"started": True, "metered": True}, False), ({"started": False, "metered": True}, False),
+  ({"started": True, "network": "cell4G"}, False)])
+def test_syncs_only_with_the_car_off_or_parked_on_unmetered_wifi(car, allowed):
+  assert daemon.may_sync(Sm(**car))[0] is allowed
+
+
+@pytest.mark.parametrize("check", ["seen", "alive", "valid"])
+@pytest.mark.parametrize("service", ["carState", "selfdriveState"])
+def test_not_knowing_the_gear_or_engagement_counts_as_driving(check, service):
+  sm = Sm(started=True)
+  setattr(sm, check, {**getattr(sm, check), service: False})
+  assert not daemon.may_sync(sm)[0]
+
+
+def test_inventory_leaves_the_drive_in_progress_for_later(store, monkeypatch, tmp_path):
+  from openpilot.starpilot.bradley import steerwatchd
+  root, side = tmp_path / "realdata", tmp_path / "side"
+  side.mkdir()
+  monkeypatch.setattr(steerwatchd, "sidecar_dir", lambda: str(side))
+  for name in ("00000001--aaaa--0", "00000002--bbbb--0", "00000002--bbbb--1"):
+    (root / name).mkdir(parents=True)
+    (root / name / "qlog.zst").write_bytes(b"x")
+  for name in ("00000001--aaaa", "00000002--bbbb"):
+    (side / f"{name}.json").write_text("{}")
+  have = daemon.inventory(str(root), skip_route="00000002--bbbb")
+  assert [s["name"] for s in have["segments"]] == ["00000001--aaaa--0"] and list(have["sidecars"]) == ["00000001--aaaa"]
+  assert len(daemon.inventory(str(root))["segments"]) == 3
+
+
+@pytest.mark.parametrize("leaves_park", [False, True])
+def test_shifting_out_of_park_stops_an_upload_partway(monkeypatch, tmp_path, leaves_park):
+  """Through requests and a real socket: the whole file with its length, or an abort long before its end."""
+  import threading
+  from http.server import BaseHTTPRequestHandler, HTTPServer
+  size, got = 8 << 20, {"bytes": 0, "length": None}
+
+  class Server(BaseHTTPRequestHandler):
+    def do_PUT(self):
+      got["length"] = int(self.headers["Content-Length"])
+      while got["bytes"] < got["length"] and (chunk := self.rfile.read(min(65536, got["length"] - got["bytes"]))):
+        got["bytes"] += len(chunk)
+      if got["bytes"] == got["length"]:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+      pass
+
+  server = HTTPServer(("127.0.0.1", 0), Server)
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+  monkeypatch.setattr(daemon, "CHECK_PERIOD", 0.0)
+  (tmp_path / "rlog.zst").write_bytes(bytes(size))
+  sm, updates = Sm(started=True), []
+
+  def on_update():
+    updates.append(1)
+    if leaves_park and len(updates) == 5:
+      sm["carState"] = structs.CarState(gearShifter="drive", standstill=True).as_reader()
+  sm.on_update = on_update
+  client = daemon.Client({"server": f"http://127.0.0.1:{server.server_port}", "token": "t"})
+  try:
+    with open(tmp_path / "rlog.zst", "rb") as f:
+      if leaves_park:
+        with pytest.raises(daemon.Paused, match="parked"):
+          client.request("PUT", "/upload", data=daemon.GuardedFile(f, sm))
+      else:
+        assert client.request("PUT", "/upload", data=daemon.GuardedFile(f, sm)).status_code == 200
+        assert got == {"bytes": size, "length": size}
+  finally:
+    client.session.close()
+    server.shutdown()
+    server.server_close()
+  assert (got["bytes"] < size // 2) is leaves_park

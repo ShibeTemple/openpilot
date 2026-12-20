@@ -248,7 +248,7 @@ procs = [
   # Bradley's menu: steering-correction counts while driving, live safe settings sync, Bradley Connect sync while parked, optional Tailscale
   PythonProcess("bradley_steerwatchd", "openpilot.starpilot.bradley.steerwatchd", only_onroad),
   PythonProcess("bradleysinkd", "openpilot.starpilot.bradley.sinker", only_onroad),
-  PythonProcess("bradley_connectd", "openpilot.starpilot.bradley.connect.daemon", only_offroad, enabled=not PC),
+  PythonProcess("bradley_connectd", "openpilot.starpilot.bradley.connect.daemon", always_run, enabled=not PC),
   PythonProcess("bradley_tailscaled", "openpilot.starpilot.bradley.connect.tailscaled", bradley_tailscale, enabled=not PC),
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),

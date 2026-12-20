@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Bradley Connect: bradley_connectd. With the car off, on unmetered Wi-Fi or Ethernet, syncs drives to your server.
+"""Bradley Connect: bradley_connectd. Syncs drives to your server over unmetered Wi-Fi or Ethernet, with the car off or parked.
 
-Every minute (or right away after SYNC in Network > Advanced), and only while the car is off (the manager stops it
-when the car starts):
+Every minute (or right away after SYNC in Network > Advanced), and only while the car is off, or on but in Park, standing
+still and with openpilot not engaged (parked_ok). It runs all the time but does nothing else meanwhile: leaving Park stops
+an upload partway, and the drive in progress is left for later.
   1. hello: version, settings, Ghost Mode, free space, and each tune's learned values
   2. inventory: every finished segment and its files, and each drive's steering-watch file
   3. uploads what the server asks for, in its order (qlogs, then qcamera, then rlogs, newest drives first; full video
-     only for drives you asked for in the web app), re-checking the network between files
+     only for drives you asked for in the web app), re-checking the car and the network as it goes
 The server keeps track of what it has, so an interrupted file is simply resent. The one thing marked on the device is
 which segments the server has in full (an xattr the deleter reads: those are deleted first when space runs low).
 """
@@ -32,6 +33,7 @@ from openpilot.starpilot.bradley.connect import config
 UPLOADABLE = ("qlog", "qlog.zst", "qlog.bz2", "rlog", "rlog.zst", "rlog.bz2", "qcamera.ts", "fcamera.hevc", "ecamera.hevc",
               "dcamera.hevc")
 IDLE_PERIOD = 60.0
+CHECK_PERIOD = 0.25  # how often a running upload checks that it may go on
 MAX_BACKOFF = 600.0
 USER_AGENT = "bradley-connect-device/1"
 TLS_PROOF_CONTEXT = "bradley-connect-tls-v1"  # tools/bradley_connect/bradley_connect/device_api.py
@@ -332,11 +334,12 @@ def _sort_key(name: str):
   return [part.rjust(10, "0") for part in name.rsplit("--", 1)]
 
 
-def inventory(root: str | None = None) -> dict:
+def inventory(root: str | None = None, skip_route: str = "") -> dict:
+  """Finished segments and steering-watch files. skip_route: the drive in progress, which is still growing."""
   root = root or log_root()
   segments = []
   try:
-    names = sorted((n for n in os.listdir(root) if "--" in n), key=_sort_key)
+    names = sorted((n for n in os.listdir(root) if "--" in n and not (skip_route and n.startswith(skip_route + "--"))), key=_sort_key)
   except OSError:
     names = []
   for name in names:
@@ -360,7 +363,7 @@ def inventory(root: str | None = None) -> dict:
   from openpilot.starpilot.bradley.steerwatchd import sidecar_dir
   try:
     for f in os.listdir(sidecar_dir()):
-      if f.endswith(".json"):
+      if f.endswith(".json") and f[:-5] != skip_route:
         st = os.stat(os.path.join(sidecar_dir(), f))
         sidecars[f[:-5]] = [st.st_size, int(st.st_mtime)]
   except OSError:
@@ -427,10 +430,69 @@ def network_ok(sm) -> tuple[bool, str]:
   return True, ""
 
 
+def parked_ok(sm) -> tuple[bool, str]:
+  """The car is off, or on but parked: in Park, standing still, openpilot not engaged. Unsure counts as driving."""
+  if not sm["deviceState"].started:
+    return True, ""
+  from opendbc.car.structs import CarState
+  if not all(sm.seen[s] and sm.alive[s] and sm.valid[s] for s in ("carState", "selfdriveState")):
+    return False, "paused while the car is on"
+  cs, ss = sm["carState"], sm["selfdriveState"]
+  if ss.enabled or ss.active:
+    return False, "paused while openpilot is engaged"
+  if cs.gearShifter != CarState.GearShifter.park or not cs.standstill:
+    return False, "paused until parked"
+  return True, ""
+
+
+def may_sync(sm) -> tuple[bool, str]:
+  if not sm.seen["deviceState"]:
+    return False, "starting"
+  ok, why = parked_ok(sm)
+  return network_ok(sm) if ok else (ok, why)
+
+
+def route_in_progress(sm) -> str:
+  if not sm["deviceState"].started:
+    return ""
+  from openpilot.common.params import Params
+  return str(Params().get("CurrentRoute") or "")
+
+
+class Paused(Exception):
+  """The car left Park, openpilot engaged or the network changed during an upload."""
+
+
+class GuardedFile:
+  """A file being uploaded that stops, between chunks, once syncing is no longer allowed."""
+
+  def __init__(self, f, sm):
+    self.f, self.sm, self.checked = f, sm, time.monotonic()
+
+  def __len__(self) -> int:  # requests: the Content-Length
+    return os.fstat(self.f.fileno()).st_size
+
+  def read(self, size: int = -1) -> bytes:
+    now = time.monotonic()
+    if now - self.checked >= CHECK_PERIOD:
+      self.checked = now
+      self.sm.update(0)
+      ok, why = may_sync(self.sm)
+      if not ok:
+        raise Paused(why)
+    return self.f.read(size)
+
+  def seek(self, *args) -> int:
+    return self.f.seek(*args)
+
+  def tell(self) -> int:
+    return self.f.tell()
+
+
 def sync(client: Client, sm, status: dict) -> int:
-  """One pass. Returns the number of files sent."""
+  """One pass. Returns the number of files sent. Raises Paused when the car or the network no longer allows it."""
   client.json("POST", "/api/device/hello", hello_payload())
-  have = inventory()
+  have = inventory(skip_route=route_in_progress(sm))
   plan = client.json("POST", "/api/device/inventory", have, timeout=(8, 120))
   from openpilot.starpilot.bradley.steerwatchd import sidecar_dir
   for route in plan.get("sidecars", []):
@@ -449,16 +511,15 @@ def sync(client: Client, sm, status: dict) -> int:
   root = log_root()
   for index, (segment, name) in enumerate(uploads):
     sm.update(0)
-    ok, why = network_ok(sm)
+    ok, why = may_sync(sm)
     if not ok:
-      status.update(state="waiting", message=why)
-      break
+      raise Paused(why)
     config.write_status(**{**status, "state": "syncing", "message": f"uploading {index + 1} of {len(uploads)}",
                            "left": len(uploads) - index, "bytes_left": left})
     path = os.path.join(root, segment, name)
     try:
       with open(path, "rb") as f:
-        response = client.request("PUT", f"/api/device/upload/{segment}/{name}", data=f, timeout=(8, 300),
+        response = client.request("PUT", f"/api/device/upload/{segment}/{name}", data=GuardedFile(f, sm), timeout=(8, 300),
                                   headers={"Content-Type": "application/octet-stream"})
       if response.status_code == 401:
         raise PermissionError("The server no longer knows this device: pair it again")
@@ -476,15 +537,26 @@ def main() -> None:
     os.nice(10)
   except OSError:
     pass
-  sm = messaging.SubMaster(["deviceState"])
+  # wakes at deviceState's 2 Hz; the others are only looked at
+  sm = messaging.SubMaster(["deviceState", "carState", "selfdriveState"], poll="deviceState")
   status: dict = {"state": "idle", "message": "", "last_ok": 0.0, "sent": 0}
   next_try = 0.0
   backoff = IDLE_PERIOD
   prefs_set, prefs_tried = False, -1e9
   ts_checked = -1e9
+  paused = ""
   while True:
     sm.update(2000)
     now = time.monotonic()
+    if sm.seen["deviceState"]:
+      ok, why = parked_ok(sm)
+      if not ok:  # driving: no files, no network, no Tailscale calls
+        if why != paused:
+          config.write_status(**{**status, "state": "waiting", "message": why})
+        paused = why
+        time.sleep(1)
+        continue
+    paused = ""
     cfg = config.load()
     if now - ts_checked > 30.0:  # for the home tile: "TS DOWN" vs "NO SERVER"
       ts_checked = now
@@ -510,7 +582,7 @@ def main() -> None:
       except OSError:
         pass
       next_try = 0.0
-    ok, why = network_ok(sm) if sm.seen["deviceState"] else (False, "starting")
+    ok, why = may_sync(sm)
     if not ok:
       config.write_status(**{**status, "state": "waiting", "message": why})
       continue
@@ -524,6 +596,9 @@ def main() -> None:
                     sent=status.get("sent", 0) + sent, left=0, bytes_left=0)
       backoff = IDLE_PERIOD
       next_try = time.monotonic() + (5.0 if sent else IDLE_PERIOD)  # keep going while there is more
+    except Paused as e:
+      status.update(state="waiting", message=str(e))
+      next_try = 0.0  # carry on as soon as it may
     except (PermissionError, ServerIdentityError) as e:
       status.update(state="error", message=str(e))
       next_try = time.monotonic() + MAX_BACKOFF

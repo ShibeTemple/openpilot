@@ -35,7 +35,7 @@ a token.
   - storage;
   - the server's addresses.
 
-The comma side is in `openpilot/starpilot/bradley/connect/`. It syncs on its own when the car is off and the comma is on
+The comma side is in `openpilot/starpilot/bradley/connect/`. It syncs on its own when the car is off (or on, in Park and not engaged) and the comma is on unmetered
 Wi-Fi that reaches the server, directly or through Tailscale on the comma. Ghost mode, which is on by default, keeps it
 off every comma.ai server.
 
