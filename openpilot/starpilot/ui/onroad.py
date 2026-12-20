@@ -436,8 +436,10 @@ class OnroadView:
         self.background_layer(road, state)
       draw_top_scrim(content)
       if state.horizon_layout:
-        height = content.height * .46
-        horizon.draw_art('bottom-feather.png', rl.Rectangle(content.x, content.y + content.height - height, content.width, height))
+        # its own name: `height` is the screen's, which the right-hand columns and the pedal bar below still need
+        feather_height = content.height * .46
+        horizon.draw_art('bottom-feather.png', rl.Rectangle(content.x, content.y + content.height - feather_height,
+                                                            content.width, feather_height))
       ordered = bool(state.customization.get("widgetOrder", {}).get("large"))
       if ordered:
         self._ordered_widgets(content, state)
