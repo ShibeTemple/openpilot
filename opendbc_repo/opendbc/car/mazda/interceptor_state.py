@@ -8,6 +8,14 @@ from opendbc.car.mazda.values import LKAS_LIMITS, MazdaFlags, TIState, Intercept
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
+# GEN2 crawl zone: below this openpilot owns the car outright under blended ACC.
+OP_CRAWL_SPEED = 6.5 * CV.MPH_TO_MS
+OP_CRAWL_EXIT_SPEED = 8.0 * CV.MPH_TO_MS
+
+
+def op_crawl_zone(v_ego: float, in_zone: bool) -> bool:
+  return v_ego < (OP_CRAWL_EXIT_SPEED if in_zone else OP_CRAWL_SPEED)
+
 
 class CarState(CarStateBase):
   def __init__(self, CP):
@@ -26,6 +34,9 @@ class CarState(CarStateBase):
     self.params = InterceptorControllerParams(CP)
 
     self.distance_button = 0
+    self.distance_setting = 0
+    self.stock_cruise = False  # Bradley's menu: MRCC button, then Cancel twice
+    self.op_crawl = False
     self.cancel_button = 0
     self.ti_ramp_down = False
     self.ti_version = 1
@@ -183,6 +194,10 @@ class CarState(CarStateBase):
         wheel_bus.vl["WHEEL_SPEEDS"]["RR"],
     )
 
+    # Undo wheelSpeedFactor so UI speed matches the dash cluster.
+    ret.vEgoCluster = ret.vEgo / (self.CP.wheelSpeedFactor or 1.0)
+    self.op_crawl = op_crawl_zone(ret.vEgo, self.op_crawl)
+
     ret.steeringTorque = cp_body.vl["TI_FEEDBACK"]["STEER_TORQUE_SENSOR"]
     ret.steeringPressed = abs(ret.steeringTorque) > self.params.STEER_DRIVER_ALLOWANCE
 
@@ -210,6 +225,7 @@ class CarState(CarStateBase):
       ret.cruiseState.speed = cp.vl["CRUZE_STATE"]["CRZ_SPEED"] * unit_conversion
       ret.cruiseState.enabled = (cp.vl["CRUZE_STATE"]["CRZ_STATE"] >= 2)
       ret.cruiseState.available = (cp.vl["CRUZE_STATE"]["CRZ_STATE"] != 0)
+      self.distance_setting = int(cp.vl["CRUZE_STATE"]["DISTANCE_SETTING"])
     else:
       ret.cruiseState.speed = cp_body.vl["CRUZE_STATE"]["CRZ_SPEED"] * unit_conversion
       cruise_state = cp_body.vl["CRUZE_STATE"]["CRZ_STATE"]
@@ -220,10 +236,20 @@ class CarState(CarStateBase):
     self._prev_steering_angle = ret.steeringAngleDeg
     ret.cruiseState.standstill = ret.standstill if not self.CP.openpilotLongitudinalControl else False
 
+    # Only AOL gestures consume cancel (CAN on GEN2), reported only on the qualified AOL-marked config.
+    if qualified(self.CP, marked_only=True):
+      prev_cancel_button = self.cancel_button
+      self.cancel_button = cp.vl["CRZ_BTNS"]["CAN"]
+      ret.buttonEvents = create_button_events(self.cancel_button, prev_cancel_button, {1: ButtonType.cancel})
+
     self.lkas_allowed_speed = True  # TI2 has no speed-based steering lockout.
     self.cp = cp
     self.cp_cam = cp_cam
     self.acc = copy.copy(cp.vl["ACC"])
+    if self.CP.flags & MazdaFlags.GEN2:
+      from opendbc.car.mazda.bradley import stock_cruise_update  # Bradley's menu
+      self.stock_cruise = stock_cruise_update(self.CP, self, ret, cp.vl["CRZ_BTNS"]["CAN"],
+                                             all(p.can_valid for p in can_parsers.values()))  # Bradley's menu: stock MRCC
 
     return ret
 

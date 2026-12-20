@@ -60,10 +60,10 @@ class CarInterface(CarInterfaceBase):
       # This has big effect on the stability about 0 (noise when going straight)
       non_linear_torque_params = NON_LINEAR_TORQUE_PARAMS.get(self.CP.carFingerprint)
       assert non_linear_torque_params, "The params are not defined"
-      a, b, c, _ = non_linear_torque_params
+      a, b, c, d = non_linear_torque_params
       sig_input = a * lateral_acceleration
       sig = np.sign(sig_input) * (1 / (1 + exp(-fabs(sig_input))) - 0.5)
-      steer_torque = (sig * b) + (lateral_acceleration * c)
+      steer_torque = (sig * b) + (lateral_acceleration * c) + d
       return float(steer_torque)
 
     lataccel_values = np.arange(-8.0, 8.0, 0.01)
@@ -163,6 +163,10 @@ class CarInterface(CarInterfaceBase):
       ret.steerAtStandstill = True
       ret.deprecated.enableBsm = False
 
+      if candidate == CAR.MAZDA_CX_30:
+        # Non-stock tire size correction (2285mm vs 2179mm); bradley.apply_car_params resets to 1.0 unless TireCorrection is on.
+        ret.wheelSpeedFactor = 2285 / 2179
+
     if candidate in GEN3:
       ret.steerAtStandstill = True
       ret.dashcamOnly = False
@@ -178,4 +182,9 @@ class CarInterface(CarInterfaceBase):
     if candidate in (GEN2 | GEN3) and ret.flags & MazdaFlags.MANUAL_TRANSMISSION:
       ret.safetyConfigs[0].safetyParam |= MazdaFlags.MANUAL_TRANSMISSION.value
 
-    return ret
+    from opendbc.car.mazda.bradley import apply_car_params  # Bradley's menu
+    return apply_car_params(candidate, ret)
+
+
+from opendbc.car.mazda.bradley import apply_torque_curve  # noqa: E402  Bradley's menu
+apply_torque_curve(NON_LINEAR_TORQUE_PARAMS)  # Bradley's menu

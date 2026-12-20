@@ -58,6 +58,10 @@ class MazdaFlags(IntFlag):
   MANUAL_TRANSMISSION = 128
 
 
+# Alias for modules/tests ported from scarab that use the older enum name
+MazdaSafetyFlags = MazdaFlags
+
+
 class InterceptorControllerParams:
   def __init__(self, CP):
     self.STEER_STEP = 1 # 100 Hz
@@ -156,6 +160,8 @@ class LKAS_LIMITS:
   DISABLE_SPEED = 45    # kph
   ENABLE_SPEED = 52     # kph
   TI_STEER_THRESHOLD = 6
+  TI_DISABLE_SPEED = 0    # kph
+  TI_ENABLE_SPEED = 0     # kph
 
 
 class TIState:
@@ -165,12 +171,16 @@ class TIState:
   RUN = 3
 
 
+TI_STATE = TIState
+
+
 class Buttons:
   NONE = 0
   SET_PLUS = 1
   SET_MINUS = 2
   RESUME = 3
   CANCEL = 4
+  TURN_ON = 5
 
 
 FW_QUERY_CONFIG = FwQueryConfig(

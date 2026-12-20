@@ -222,8 +222,11 @@ static void mazda_aol_engagement(bool cruise_engaged, bool normal_engagement) {
   if (mazda_aol_enabled) {
     const bool request_current = !mazda_aol_requested ||
       (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US);
+    // On GEN2/TI2 a held accelerator does not block the lateral-only token: SET with the
+    // pedal down engages as gas override, and longitudinal permission still requires
+    // controls_allowed via get_longitudinal_allowed().
     const bool healthy = !(mazda_aol_session && !heartbeat_engaged) && acc_main_on && (mazda_aol_sources == 1U) &&
-      !brake_pressed && !gas_pressed && !relay_malfunction && !safety_rx_checks_invalid &&
+      !brake_pressed && (!gas_pressed || mazda_aol_ti2) && !relay_malfunction && !safety_rx_checks_invalid &&
       request_current && aol_rx_healthy() && mazda_aol_current();
     if (!healthy) {
       mazda_aol_cruise_neutral = false;
