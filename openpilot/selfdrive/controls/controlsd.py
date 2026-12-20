@@ -763,11 +763,6 @@ class Controls:
       self.lane_centering_applied = self.desired_curvature - baseline_curvature
     from openpilot.starpilot.lateral.bradley_frogpilot import controlsd_curvature  # Bradley's menu
     self.desired_curvature, curvature_limited = controlsd_curvature(self, CS, CC, model_v2, lp, previous_curvature, curvature_limited)  # Bradley's menu
-    from openpilot.starpilot.car.subaru.smoothing import seconds as subaru_smooth_seconds, control_maximum
-
-    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) + kona_tau
-    if getattr(self, "volkswagen_smoothing", None) is not None:
-      lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
     actuators.curvature = self.desired_curvature
     if cycle_timing is not None:
       cycle_timing.mark()

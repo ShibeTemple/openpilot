@@ -20,6 +20,11 @@ MODEL_SPEED_FLOOR_MPS = -0.2
 MODEL_GO_ACCEL = 0.1
 
 
+def _min_release_extent_m(commit_distance_m, leads):
+  """Shortest model path that still proves the committed stop is behind us when a corroborated lead departs."""
+  return max(commit_distance_m, max(lead.dRel for lead in leads) + LEAD_PASS_MARGIN_M) + STOP_MODEL_RELEASE_MARGIN_M
+
+
 def _supported(cp):
   try:
     return bool(cp.openpilotLongitudinalControl and not (cp.passive or cp.dashcamOnly or cp.notCar))
@@ -68,8 +73,7 @@ class StoppedLeadRelease:
           turn_displacement = y[-1] - y[0]
           turning = (turn_displacement * (-1 if car.leftBlinker else 1) >= 3. and
                      sum(math.hypot(b - a, d - c) for a, b, c, d in zip(x, x[1:], y, y[1:], strict=False)) >= MIN_TURN_PATH_M)
-      minimum_extent = MIN_TURN_FORWARD_M if turning else FROZEN_RAW_STOP_DISTANCE_M + STOP_MODEL_RELEASE_MARGIN_M
-      if extent is None or extent < max(minimum_extent, detector.commit_distance_m + STOP_MODEL_RELEASE_MARGIN_M):
+      if extent is None or (turning and extent < max(MIN_TURN_FORWARD_M, detector.commit_distance_m + STOP_MODEL_RELEASE_MARGIN_M)):
         self.reset()
         return False
       velocities, times = tuple(model.velocity.x), tuple(ModelConstants.T_IDXS)
@@ -91,6 +95,9 @@ class StoppedLeadRelease:
           (lead.dRel, lead.vLead, lead.aLeadK, lead.yRel, lead.modelProb)) or
           not minimum_gap <= lead.dRel <= 18. or lead.vLead < .6 or lead.aLeadK < -.15 or
           abs(lead.yRel) > 1. for _, lead in leads):
+        self.reset()
+        return False
+      if not turning and extent < _min_release_extent_m(detector.commit_distance_m, [lead for _, lead in leads]):
         self.reset()
         return False
       primary = leads[0][1]

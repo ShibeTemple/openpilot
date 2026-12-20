@@ -353,6 +353,14 @@ class LongitudinalPlanner:
         follow_seconds=selected_follow, active=profile_eligible and not reset_state)
       if preap_acceleration_cap is not None:
         acceleration_cap = preap_acceleration_cap
+    if self.CP.brand == 'mazda' and reset_state:  # bradleysinkd live safe toggle sync
+      from opendbc.car.mazda import bradley as _bradley
+      from openpilot.starpilot.longitudinal.bradley_close_follow import CloseFollow
+      if self.CP.carFingerprint == _bradley.CAR.MAZDA_CX_30:
+        live_cf = _bradley.live_value(_bradley.CLOSE_FOLLOW, None)
+        if live_cf is not None and bool(live_cf) != self._bradley_live_close_follow:
+          self._bradley_live_close_follow = bool(live_cf)
+          self.close_follow = CloseFollow(self.dt) if (self._bradley_live_close_follow and not _bradley.openpilot10_active(self.CP)) else None
     self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality,
                     follow_seconds=follow if follow is not None else
                     (self.last_profile.follow_seconds if self.last_profile is not None else None),
@@ -360,13 +368,6 @@ class LongitudinalPlanner:
                     extra_stopped_gap_m=(selected_profiles.extra_stopped_gap_m if profile_eligible and selected_profiles is not None else 0.0),
                     stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history),
                     close_follow=self.close_follow if self.close_follow is not None and not reset_state else None)
-    if self.CP.brand == 'mazda' and reset_state:  # bradleysinkd live safe toggle sync
-      from opendbc.car.mazda import bradley as _bradley
-      from openpilot.starpilot.longitudinal.bradley_close_follow import CloseFollow
-      live_cf = _bradley.live_value(_bradley.CLOSE_FOLLOW, None)
-      if live_cf is not None and bool(live_cf) != self._bradley_live_close_follow:
-        self._bradley_live_close_follow = bool(live_cf)
-        self.close_follow = CloseFollow(self.dt) if (self._bradley_live_close_follow and not _bradley.openpilot10_active(self.CP)) else None
     if self.close_follow is not None and reset_state:
       self.close_follow.reset()
 
