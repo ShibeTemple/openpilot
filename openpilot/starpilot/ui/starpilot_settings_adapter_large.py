@@ -28,8 +28,7 @@ class StarPilotSettingsAdapterLarge(Widget):
     self.view.pressed_action = lambda state: self.input.pressed_action(state) if self.active and self.enabled else None
     self.scroll = 0
     self.edit_key: str | None = None
-    self.submenu = None  # Bradley's menu: the row whose own page (item.submenu) is open
-    self.parent_scroll = 0  # Bradley's menu
+    self.submenus = []  # Bradley's menu: rows whose own page (item.submenu) is open, each with its parent's scroll
     self.active = False
     self.sidebar_expanded = True
     self.origin = (0, 0)
@@ -39,7 +38,7 @@ class StarPilotSettingsAdapterLarge(Widget):
   def show_event(self):
     self.scroll = 0
     self.edit_key = None
-    self.submenu = None  # Bradley's menu
+    self.submenus = []  # Bradley's menu
     self.active = True
     self.input.cancel()
     self.view.reset()
@@ -80,12 +79,15 @@ class StarPilotSettingsAdapterLarge(Widget):
           item.action_item._update_state()
 
   def _page_items(self):
-    return self.panel._scroller._items if self.submenu is None else self.submenu.submenu  # Bradley's menu
+    return self.submenus[-1][0].submenu if self.submenus else self.panel._scroller._items  # Bradley's menu
 
   def _open_submenu(self, item):
     """Bradley's menu: open a row's own page, or with None go back to where its parent was scrolled."""
-    self.parent_scroll, self.scroll = (self.scroll, 0) if item is not None else (0, self.parent_scroll)
-    self.submenu = item
+    if item is not None:
+      self.submenus.append((item, self.scroll))
+      self.scroll = 0
+    else:
+      self.scroll = self.submenus.pop()[1]
     self.input.cancel()
     self.view.reset()
 
@@ -124,8 +126,8 @@ class StarPilotSettingsAdapterLarge(Widget):
       items = self.panel._advanced_panel._scroller._items
     else:
       items = self._page_items()
-      if self.submenu is not None:  # Bradley's menu
-        page += f":{id(self.submenu)}"
+      if self.submenus:  # Bradley's menu
+        page += f":{id(self.submenus[-1][0])}"
     for item in items:
       if not item.is_visible:
         continue
@@ -165,7 +167,7 @@ class StarPilotSettingsAdapterLarge(Widget):
 
   def _state(self, page, rows):
     self.scroll = feature_scroll(self.scroll, 0, len(rows))
-    title, parent = (self.title, "Settings") if self.submenu is None else (self.submenu.title, self.title)  # Bradley's menu
+    parent, title = (["Settings", self.title] + [item.title for item, _ in self.submenus])[-2:]  # Bradley's menu
     state = FeatureSettingsState(page=page, title=title, parent_title=parent, rows=tuple(rows), scroll=self.scroll,
                                  sidebar_expanded=self.sidebar_expanded)
     return value_editor_state(state, self.edit_key)
@@ -212,7 +214,7 @@ class StarPilotSettingsAdapterLarge(Widget):
         self.edit_key = None
         self.input.cancel()
         self.view.reset()
-      elif self.submenu is not None:  # Bradley's menu
+      elif self.submenus:  # Bradley's menu
         self._open_submenu(None)
       elif isinstance(self.panel, NetworkUI) and self.panel._current_panel == PanelType.ADVANCED:
         self._cycle_network()
@@ -241,7 +243,7 @@ class StarPilotSettingsAdapterLarge(Widget):
       return
     if item is None:
       return
-    if request.kind == "action" and getattr(item, "submenu", None) is not None:  # Bradley's menu
+    if request.kind in ("action", "details") and getattr(item, "submenu", None) is not None:  # Bradley's menu
       self._open_submenu(item)
       return
     action = item.action_item

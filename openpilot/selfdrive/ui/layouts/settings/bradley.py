@@ -1,12 +1,13 @@
 """Bradley's Menu: CX-30 settings over 27jwong's branch. Logic lives in opendbc/car/mazda/bradley.py.
 
-StarPilot's settings rail is a fixed, pixel-positioned list that is already full on a comma 3, so the menu is a
-section at the top of the Toggles page. The single hook is in starpilot/ui/runtime_app.py (search "Bradley's menu").
-The pedal-owner bar at the bottom of the onroad status edge is drawn from starpilot/ui/onroad.py (same tag).
+StarPilot's settings rail is a fixed, pixel-positioned list that is already full on a comma 3, so the menu is one row at
+the top of the Toggles page that opens its own page. The hook is in starpilot/ui/runtime_app.py (search "Bradley's
+menu"). The pedal-owner bar at the bottom of the onroad status edge is drawn from starpilot/ui/onroad.py (same tag).
 
-The front page holds the choices that matter every time: driving mode, steering tune, driver monitoring. Everything else
-is on the page of one of the GROUPS. In every list, a setting that does nothing in the selected mode is hidden
-(bradley.setting_applies) and keeps its value. To add a setting: bradley.DEFAULTS, applied.NAMES, DESCRIPTIONS, GROUPS.
+Everything of ours that belongs in Toggles is on that page; the network settings are in bradley_network.py. It starts with
+the choices that matter every time: driving mode, steering tune, driver monitoring. Everything else is on the page of one
+of the GROUPS. A setting that does nothing in the selected mode is hidden there (bradley.setting_applies) and keeps its
+value. To add a setting: bradley.DEFAULTS, applied.NAMES, DESCRIPTIONS, GROUPS.
 Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comparisons are ON/OFF lists.
 """
 import time
@@ -23,10 +24,11 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-from openpilot.system.ui.widgets.list_view import (ITEM_TEXT_VALUE_COLOR, DualButtonAction, ListItem, TextAction,
-                                                   button_item, multiple_button_item, toggle_item)
+from openpilot.system.ui.widgets.list_view import (DualButtonAction, ListItem, button_item, multiple_button_item, text_item,
+                                                   toggle_item)
 from openpilot.system.ui.lib.multilang import tr
 
+COMPARE_DESCRIPTION = "Every steering tune, gas and brake tune and driving mode next to each other. Tap to go through the pages."
 RESTART_NOTE = "<br><br>Applies on the next drive; changing it restarts openpilot if the car is on."
 
 DESCRIPTIONS = {
@@ -430,25 +432,32 @@ def _toggle_row(key: str, icon: str) -> ListItem:
   return item
 
 
-def _group_row(title: str, icon: str, description: str, keys: tuple, extra=()) -> ListItem:
-  """A row that opens its settings on their own page (starpilot_settings_adapter_large.py reads item.submenu). Settings
-  that do nothing in the selected mode are left out of it."""
-  def unused() -> str:
-    names = [applied.NAMES[key] for key in keys if not _applies(key)]
-    mode = bradley.MODE_LABELS[_shown()["mode"]]
-    return f"<br><br><b>Not shown, no effect in {mode} with this tune:</b> {', '.join(names)}." if names else ""
-
-  row = button_item(lambda: tr(title), lambda: tr("OPEN"), lambda: tr(description) + unused())
-  row.action_item.set_value(lambda: tr(description))
-  row.submenu = list(extra)
-  for key in keys:
-    item = _toggle_row(key, icon)
-    item.set_visible(lambda key=key: _applies(key))
-    row.submenu.append(item)
+def _page_row(title: str, summary, items: list) -> ListItem:
+  """A row that opens `items` on their own page (starpilot_settings_adapter_large.py reads item.submenu)."""
+  row = button_item(lambda: tr(title), lambda: tr("OPEN"), "")
+  row.action_item.set_value(summary)
+  row.submenu = items
   return row
 
 
-# ---- comparison table, opened by tapping the menu header -----------------------------------------------------------
+def _group_row(title: str, icon: str, description: str, keys: tuple, extra=()) -> ListItem:
+  """A page of settings. Those that do nothing in the selected mode are left out, and named in its last row."""
+  def unused() -> str:
+    return ", ".join(applied.NAMES[key] for key in keys if not _applies(key))
+
+  items = list(extra)
+  for key in keys:
+    item = _toggle_row(key, icon)
+    item.set_visible(lambda key=key: _applies(key))
+    items.append(item)
+  note = text_item(lambda: tr("Not used in ") + bradley.MODE_LABELS[_shown()["mode"]], unused,
+                   lambda: f"<b>{unused()}</b><br><br>" + tr("These do nothing in this mode with this steering tune, so they " +
+                                                             "are not shown. Their saved values are kept."))
+  note.set_visible(lambda: bool(unused()))
+  return _page_row(title, lambda: tr(description), [*items, note])
+
+
+# ---- comparison tables, opened from the Compare Tunes & Modes row --------------------------------------------------
 # Each page: title, column headers, column width fractions, rows, footer. A one-cell row is a section header.
 def _tune_rows() -> tuple:
   """The tunes' numbers, from the values they steer with (bradley.LATERAL_PROFILE_VALUES)."""
@@ -776,20 +785,8 @@ def _reset_learned() -> None:
     tr("RESET"), callback=confirmed))
 
 
-class _GuideHeader(ListItem):
-  """Menu header row: tapping it opens the comparison tables instead of toggling a description."""
-
-  def __init__(self):
-    super().__init__(title=lambda: tr("Bradley's Menu"),
-                     action_item=TextAction(lambda: tr("Tap for comparison table"), color=ITEM_TEXT_VALUE_COLOR))
-    self._guide = BradleyGuide()
-
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
-    if self.is_visible:
-      gui_app.push_widget(self._guide)
-
-
 def bradley_menu_items() -> list:
+  """The rows of the Bradley's Menu page."""
   _syncs.clear()
   _shown_cache["t"] = -10.0
 
@@ -807,7 +804,6 @@ def bradley_menu_items() -> list:
                       callback=_reset_learned)
 
   items = [
-    _GuideHeader(),
     status_item(),
     _choice_row(lambda: tr(applied.NAMES["mode"]), lambda: tr(MODE_DESCRIPTION + RESTART_NOTE) + _departures(), MODES,
                 lambda: _shown()["mode"], _save_mode, 210, "speed_limit.png"),
@@ -821,12 +817,30 @@ def bradley_menu_items() -> list:
   ]
   for title, icon, description, keys in GROUPS:
     items.append(_group_row(title, icon, description, keys, extra=(learned, reset) if title == STEERING else ()))
-  return items
+  guide = BradleyGuide()
+  compare = button_item(lambda: tr("Compare Tunes & Modes"), lambda: tr("VIEW"), lambda: tr(COMPARE_DESCRIPTION),
+                        callback=lambda: gui_app.push_widget(guide))
+  compare.action_item.set_value(lambda: tr("Side-by-side tables of what each choice sets."))
+  return [*items, compare]
+
+
+def _menu_summary() -> str:
+  shown, status = _shown(), current_status()
+  parts = [bradley.MODE_LABELS[shown["mode"]], PROFILE_NAMES[shown["settings"][bradley.LATERAL_PROFILE]] + tr(" steering")]
+  return " · ".join(parts + ([tr(status.title)] if status.level != applied.CURRENT else []))
+
+
+def _menu_row(row):
+  """Large settings adapter: the one row on the Toggles page is tinted while a restart or reboot is needed."""
+  status = current_status()
+  return replace(row, accent=status.color) if status.level != applied.CURRENT else row
 
 
 def add_bradley_menu(items: list) -> None:
-  """Insert the menu at the top of a settings scroller's item list."""
-  items[0:0] = bradley_menu_items()
+  """Insert the menu, one row that opens its own page, at the top of a settings scroller's item list."""
+  row = _page_row("Bradley's Menu", _menu_summary, bradley_menu_items())
+  row.bradley_row = _menu_row
+  items.insert(0, row)
 
 
 # ---- pedal-owner bar along the bottom of the onroad status edge ----------------------------------------------------

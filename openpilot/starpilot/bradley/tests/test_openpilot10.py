@@ -323,8 +323,9 @@ def menu_rows(monkeypatch):
   monkeypatch.setattr(menu, "toggle_item", lambda t, d, state, **kw: Row(t, d, initial_state=state, **kw))
   monkeypatch.setattr(menu, "multiple_button_item", Row)
   monkeypatch.setattr(menu, "button_item", lambda t, text, d, **kw: Row(t, d, **kw))
-  for name in ("status_item", "scarab_item", "_GuideHeader", "LearnedTuneView"):
+  for name in ("status_item", "scarab_item", "BradleyGuide", "LearnedTuneView"):
     monkeypatch.setattr(menu, name, lambda: Row(""))
+  monkeypatch.setattr(menu, "text_item", lambda t, value, d: Row(t, d))
   monkeypatch.setattr(menu, "_request_restart", lambda: None)
   front = menu.bradley_menu_items()
   return menu, {row.title: row for item in front for row in (item, *getattr(item, "submenu", ()))}
@@ -364,7 +365,7 @@ def test_menu_reaches_every_setting_and_hides_only_what_does_nothing(monkeypatch
   assert sorted(grouped) == sorted(set(bradley.DEFAULTS) - front - {bradley.GHOST_MODE})  # Ghost Mode is under Network
   assert set(menu.DESCRIPTIONS) == set(grouped)
   for title, _, _, keys in menu.GROUPS:
-    assert [row.title for row in rows[title].submenu][-len(keys):] == [applied.NAMES[key] for key in keys]
+    assert [row.title for row in rows[title].submenu][-len(keys) - 1:-1] == [applied.NAMES[key] for key in keys]
   for mode in bradley.DRIVE_MODES:
     choose(menu, rows["Driving Mode"], menu.MODES, mode)
     choose(menu, rows[TUNES], menu.LATERAL_PROFILES, bradley.MORETORE)
@@ -374,7 +375,7 @@ def test_menu_reaches_every_setting_and_hides_only_what_does_nothing(monkeypatch
   choose(menu, rows[TUNES], menu.LATERAL_PROFILES, bradley.OP10)
   assert rows["Calm Steering"].visible()
   choose(menu, rows[TUNES], menu.LATERAL_PROFILES, bradley.SCARAB)
-  assert not rows["Calm Steering"].visible() and "Calm Steering" in rows[menu.STEERING].description()
+  assert not rows["Calm Steering"].visible() and "Calm Steering" in rows[menu.STEERING].submenu[-1].description()
 
 
 def test_option_groups_open_their_own_page_and_back_returns(monkeypatch):
@@ -384,35 +385,48 @@ def test_option_groups_open_their_own_page_and_back_returns(monkeypatch):
   from openpilot.starpilot.ui.starpilot_settings_adapter_large import StarPilotSettingsAdapterLarge
   from openpilot.starpilot.ui.tests.test_native_settings_pages import fake_fonts
   monkeypatch.setattr(menu.gui_app, "font", lambda *_: menu.rl.Font())  # no window, so no fonts are loaded
-  left = []
-  panel = SimpleNamespace(_scroller=SimpleNamespace(_items=menu.bradley_menu_items()), _update_state=lambda: None,
+  left, items = [], [menu.text_item("End to End", "")]
+  menu.add_bradley_menu(items)
+  panel = SimpleNamespace(_scroller=SimpleNamespace(_items=items), _update_state=lambda: None,
                           show_event=lambda: None, hide_event=lambda: None)
   pane = StarPilotSettingsAdapterLarge(panel, fake_fonts(), "Toggles", lambda: left.append(1))
   pane.show_event()
 
   def rows():
     return {row.label: row for row in pane.snapshot().rows}
-  front = list(rows())
-  assert front[-3:] == [menu.STEERING, menu.SPEED, menu.SCREEN]
+
+  def open_page(label, kind="action"):
+    pane._emit(FeatureUiAction(kind, rows()[label], 0))
+    return pane.snapshot().parent_title, pane.snapshot().title
+
+  def back():
+    pane._emit(FeatureUiAction("back", None, 0))
+  assert list(rows()) == ["Bradley's Menu", "End to End"]
+  assert open_page("Bradley's Menu", "details") == ("Toggles", "Bradley's Menu")  # a tap anywhere on the row
+  top = list(rows())
+  assert "End to End" not in top and top[-4:] == [menu.STEERING, menu.SPEED, menu.SCREEN, "Compare Tunes & Modes"]
+  pushed = []
+  monkeypatch.setattr(menu.gui_app, "push_widget", pushed.append)
+  pane._emit(FeatureUiAction("action", rows()["Compare Tunes & Modes"], 0))
+  assert isinstance(pushed[0], menu.BradleyGuide)
   pane._emit(FeatureUiAction("scroll", None, 1))
   scroll = pane.scroll
-  assert scroll > 0
-  pane._emit(FeatureUiAction("action", rows()[menu.SCREEN], 0))
-  state = pane.snapshot()
-  assert (state.title, state.parent_title, state.scroll) == (menu.SCREEN, "Toggles", 0) and not set(rows()) & set(front)
-  row = rows()["Onroad Info Line"]
+  assert scroll > 0 and open_page(menu.SCREEN) == ("Bradley's Menu", menu.SCREEN) and pane.scroll == 0
   before = bradley.load()[bradley.INFO_LINE]
-  pane._emit(FeatureUiAction("change", row, 1))
+  pane._emit(FeatureUiAction("change", rows()["Onroad Info Line"], 1))
   assert bradley.load()[bradley.INFO_LINE] is not before
   pane._update_state()
-  pane._emit(FeatureUiAction("back", None, 0))
-  assert list(rows()) == front and pane.scroll == scroll and not left
-  pane._emit(FeatureUiAction("back", None, 0))
+  back()
+  assert list(rows()) == top and pane.scroll == scroll
+  back()
+  assert list(rows()) == ["Bradley's Menu", "End to End"] and not left
+  back()
   assert left
-  pane._emit(FeatureUiAction("action", rows()[menu.STEERING], 0))
+  open_page("Bradley's Menu")
+  open_page(menu.STEERING)
   pane.hide_event()
   pane.show_event()
-  assert list(rows()) == front  # leaving Settings starts at the top again
+  assert pane.snapshot().title == "Toggles"  # leaving Settings starts at the top again
 
 
 def test_menu_marks_what_makes_openpilot10_drive_differently(monkeypatch):
