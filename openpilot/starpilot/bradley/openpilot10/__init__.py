@@ -33,4 +33,4 @@ def selected(params, *, block: bool = True) -> bool:
       raw = None
   if raw is None:
     return False
-  return bradley.openpilot10_active(messaging.log_from_bytes(raw, car.CarParams))
+  return messaging.log_from_bytes(raw, car.CarParams).carFingerprint == bradley.CAR.MAZDA_CX_30

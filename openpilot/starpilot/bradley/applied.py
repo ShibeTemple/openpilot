@@ -33,23 +33,28 @@ CURRENT, NEXT_DRIVE, PENDING, RESTART, REBOOT = "current", "next_drive", "pendin
 COLORS = {CURRENT: (51, 171, 76), NEXT_DRIVE: (51, 171, 76), PENDING: (218, 175, 40),
           RESTART: (218, 175, 40), REBOOT: (226, 64, 64)}
 
-LONG_MODE_NAMES = {0: "Blended / openpilot", 2: "MRCC", 3: "MRCC S&G"}
+MODE_KEYS = (bradley.OPENPILOT_10, bradley.MRCC_ONLY, bradley.MRCC_SNG)  # shown together as the driving mode
+# what each setting is called, in the menu and in the status line
 NAMES = {
   bradley.GHOST_MODE: "Ghost Mode",
-  bradley.LATERAL_PROFILE: "Lateral Tune",
-  bradley.GEN2_LONG_TUNE: "Longitudinal Tune",
-  bradley.TIRE_CORRECTION: "Tire Speed Correction",
+  bradley.LATERAL_PROFILE: "Steering Tune",
+  bradley.GEN2_LONG_TUNE: "Gas & Brake Tune: 27jwong / MoreTore",
+  bradley.TIRE_CORRECTION: "27jwong Tire Speed Correction",
   bradley.BRADLEY_DISPLAY: "Bradley's Display",
   bradley.CLOSE_FOLLOW: "Low-Speed Close Follow",
   bradley.STOCK_CRUISE_GESTURE: "Stock MRCC Gesture",
   bradley.STALK_EXPERIMENTAL: "4 Bars = Experimental",
   bradley.BLENDED_FROGPILOT_STOP: "Blended Stop & Go: mazda-frogpilot",
   bradley.DRIVER_MONITORING: "Driver Monitoring",
-  bradley.OPENPILOT_10: "openpilot 1.0 Profile",
-  bradley.OP10_LEARNING: "openpilot 1.0 Learning Mode",
-  bradley.OP10_CALM_TUNE: "OP 1.0 Calm Steering Tune",
-  bradley.OP10_CURVE_SLOWDOWN: "OP 1.0 Curve Slowdown",
-  "long_mode": "Longitudinal Control",
+  bradley.OP10_LEARNING: "Learned Friction",
+  bradley.OP10_CALM_TUNE: "Calm Steering",
+  bradley.OP10_CURVE_SLOWDOWN: "Curve Slowdown",
+  bradley.FOLLOW_FROM_CAR: "Follow Distance from the Car",
+  bradley.STEER_COLUMN: "Onroad Steering Column",
+  bradley.CAR_BARS: "Car Distance Bars",
+  bradley.INFO_LINE: "Onroad Info Line",
+  bradley.LOOKAHEAD_BAR: "Lookahead Bar",
+  "mode": "Driving Mode",
 }
 
 
@@ -154,7 +159,7 @@ def openpilot10_applied_torque(cp, drive: dict | None = None, learned=None):
   """For the developer sidebar: the friction and lat-accel factor the openpilot 1.0 profile's controller steers with,
   shaped like starpilotLateralState.torqueTuning (which upstream's controls loop does not publish), or None when the
   running drive is not that profile on this car. Upstream applies learned values only to its own torqued brands, never
-  a Mazda, so these are the tune's own values (locked), unless Learning Mode is on: then torqued's (learned: its
+  a Mazda, so these are the tune's own values (locked), unless Learned Friction is on: then torqued's (learned: its
   lateralTorqueParameters), applied as upstream's controller applies them, once torqued says to use them."""
   from types import SimpleNamespace
   drive = running_drive() if drive is None else drive
@@ -173,31 +178,25 @@ def openpilot10_applied_torque(cp, drive: dict | None = None, learned=None):
                          manualFriction=True, manualFactor=True)
 
 
-def _long_mode(settings: dict) -> int:
-  return 2 if settings.get(bradley.MRCC_ONLY) else 3 if settings.get(bradley.MRCC_SNG) else 0
+def _mode_label(settings: dict) -> str:
+  """The driving mode as far as a drive's record tells: it leaves out BlendedACC, which StarPilot's own menu also sets."""
+  mode = bradley.drive_mode(settings, blended=True)
+  return "StarPilot / Blended" if mode == bradley.MODE_BLENDED else bradley.MODE_LABELS[mode]
 
 
 def _describe(key: str, old, new) -> str:
-  if key == bradley.LATERAL_PROFILE:
-    return f"{NAMES[key]} {bradley.PROFILE_LABELS.get(old, old)} → {bradley.PROFILE_LABELS.get(new, new)}"
-  if key == "long_mode":
-    return f"{NAMES[key]} {LONG_MODE_NAMES.get(old, old)} → {LONG_MODE_NAMES.get(new, new)}"
-  if key == bradley.DRIVER_MONITORING:
-    return f"{NAMES[key]} {bradley.DM_LABELS.get(old, old)} → {bradley.DM_LABELS.get(new, new)}"
-  return f"{NAMES.get(key, key)} {'on' if new else 'off'}"
+  labels = {bradley.LATERAL_PROFILE: bradley.PROFILE_LABELS, bradley.DRIVER_MONITORING: bradley.DM_LABELS}.get(key)
+  if labels is not None:
+    return f"{NAMES[key]} {labels.get(old, old)} → {labels.get(new, new)}"
+  return f"{NAMES[key]} {'on' if new else 'off'}"
 
 
 def drive_changes(current: dict, used: dict) -> list[str]:
   changes = []
-  for key in (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY,
-              bradley.CLOSE_FOLLOW, bradley.STOCK_CRUISE_GESTURE, bradley.STALK_EXPERIMENTAL,
-              bradley.BLENDED_FROGPILOT_STOP, bradley.OPENPILOT_10, bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE,
-              bradley.OP10_CURVE_SLOWDOWN):
-    if key in used and used[key] != current[key]:
-      changes.append(_describe(key, used[key], current[key]))
-  if bradley.MRCC_ONLY in used and _long_mode(used) != _long_mode(current):
-    changes.append(_describe("long_mode", _long_mode(used), _long_mode(current)))
-  return changes
+  if bradley.MRCC_ONLY in used and (old := _mode_label(used)) != (new := _mode_label(current)):
+    changes.append(f"{NAMES['mode']} {old} → {new}")
+  return changes + [_describe(key, used[key], current[key]) for key in DRIVE_KEYS
+                    if key not in MODE_KEYS and key in used and used[key] != current[key]]
 
 
 @dataclass(frozen=True)
@@ -261,12 +260,12 @@ def info_line_text(settings: dict, used: dict | None, blended: bool, personality
   'Claude  |  Blended · 27jwong long  |  Relaxed'."""
   run = dict(settings, **(used or {}))
   lat = bradley.PROFILE_LABELS.get(run[bradley.LATERAL_PROFILE], run[bradley.LATERAL_PROFILE])
-  blended_runs = blended and not run.get(bradley.OPENPILOT_10)  # openpilot 1.0 never hands the pedals to MRCC
-  mode = "MRCC" if run[bradley.MRCC_ONLY] else "MRCC S&G" if run[bradley.MRCC_SNG] else ("Blended" if blended_runs else "openpilot")
+  drive = bradley.drive_mode(run, blended)
+  mode = bradley.MODE_LABELS[drive]
   parts = [lat]
-  if mode in ("Blended", "openpilot"):
-    tune = "openpilot 1.0" if run.get(bradley.OPENPILOT_10) else "27jwong" if run[bradley.GEN2_LONG_TUNE] else "MoreTore"
-    parts.append(f"{mode} · {tune} long")
+  if drive not in (bradley.MODE_MRCC, bradley.MODE_MRCC_SNG):
+    tune = "27jwong" if run[bradley.GEN2_LONG_TUNE] else "MoreTore"
+    parts.append(mode if drive == bradley.MODE_OP10 else f"{mode} · {tune} long")
     follow = [PERSONALITY_NAMES.get(personality, "")]
     if run[bradley.CLOSE_FOLLOW]:
       follow.append("close follow")

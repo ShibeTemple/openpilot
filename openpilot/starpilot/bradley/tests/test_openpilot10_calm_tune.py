@@ -76,11 +76,11 @@ class TestOpenpilot10CalmTune(unittest.TestCase):
   def test_openpilot10_notes_and_drive_changes(self):
     s_off = dict(bradley.DEFAULTS, **{bradley.OPENPILOT_10: True, bradley.OP10_CALM_TUNE: False})
     s_on = dict(s_off, **{bradley.OP10_CALM_TUNE: True})
-    self.assertFalse(bradley.openpilot10_notes(s_off)[bradley.OP10_CALM_TUNE][0])
-    self.assertTrue(bradley.openpilot10_notes(s_on)[bradley.OP10_CALM_TUNE][0])
+    self.assertNotIn(bradley.OP10_CALM_TUNE, bradley.openpilot10_notes(s_off))
+    self.assertIn(bradley.OP10_CALM_TUNE, bradley.openpilot10_notes(s_on))
     changes = applied.drive_changes(s_on, s_off)
     self.assertEqual(len(changes), 1)
-    self.assertIn("OP 1.0 Calm Steering Tune on", changes[0])
+    self.assertIn("Calm Steering on", changes[0])
 
 
 if __name__ == "__main__":

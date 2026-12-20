@@ -19,14 +19,14 @@ def frame(*, long_active=True, acc_enabled=True, standstill=False):
 @pytest.fixture
 def owner_file(tmp_path):
   with patch.object(bradley, "OWNER_PATH", str(tmp_path / "owner")), \
-       patch.object(bradley, "_display_enabled_at_start", return_value=True), \
+       patch.object(bradley, "_live", return_value=True), \
        patch.dict(bradley._owner_last, {"value": "", "t": 0.0}):
     yield
 
 
 @pytest.fixture
 def sng(request):
-  with patch.object(bradley, "_mrcc_sng_enabled", return_value=request.param):
+  with patch.object(bradley, "at_start", return_value={**bradley.DEFAULTS, bradley.MRCC_SNG: request.param}):
     yield
 
 
@@ -73,7 +73,7 @@ def test_writes_only_on_change_or_heartbeat(owner_file, sng):
 
 @pytest.mark.parametrize("sng", [False], indirect=True)
 def test_never_raises_into_the_control_loop(sng):
-  with patch.object(bradley, "_display_enabled_at_start", return_value=True):
+  with patch.object(bradley, "_live", return_value=True):
     with patch.object(bradley, "OWNER_PATH", "/nonexistent/dir/owner"):
       bradley.report_long_owner(*frame(), 1.0, False)  # unwritable path is swallowed
     cp, cs, cc = frame()
@@ -84,7 +84,7 @@ def test_never_raises_into_the_control_loop(sng):
 @pytest.mark.parametrize("sng", [False], indirect=True)
 def test_display_off_writes_nothing(tmp_path, sng):
   path = tmp_path / "owner"
-  with patch.object(bradley, "OWNER_PATH", str(path)), patch.object(bradley, "_display_enabled_at_start", return_value=False):
+  with patch.object(bradley, "OWNER_PATH", str(path)), patch.object(bradley, "_live", return_value=False):
     bradley.report_long_owner(*frame(), 1.0, False)
   assert not path.exists()
 

@@ -17,19 +17,16 @@ CURVED = (CAR.MAZDA_3_2019, CAR.MAZDA_CX_30, CAR.MAZDA_CX_30_2023, CAR.MAZDA_CX_
 
 @pytest.fixture
 def tune(monkeypatch):
-  caches = (bradley._openpilot10_selected, bradley._selected_tune, bradley._frogpilot_pipeline_selected)
 
   def select(profile, op10=False):
     monkeypatch.setattr(bradley, "load", lambda: {**bradley.DEFAULTS, bradley.LATERAL_PROFILE: profile, bradley.OPENPILOT_10: op10})
     curves = dict(interface.NON_LINEAR_TORQUE_PARAMS)
     bradley.apply_torque_curve(curves)
     monkeypatch.setattr(interface, "NON_LINEAR_TORQUE_PARAMS", curves)
-    for cached in caches:
-      cached.cache_clear()
+    bradley.at_start.cache_clear()
   yield select
   monkeypatch.undo()
-  for cached in caches:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 def steer(cp, controller, *, active, curvature):

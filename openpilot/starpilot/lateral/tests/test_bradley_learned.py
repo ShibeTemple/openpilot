@@ -158,13 +158,13 @@ def test_claude_profile_car_params():
 def test_claude_runs_the_frogpilot_pipeline(store):
   from types import SimpleNamespace
   cp = SimpleNamespace(carFingerprint=CAR.MAZDA_CX_30)
-  bradley._frogpilot_pipeline_selected.cache_clear()
+  bradley.at_start.cache_clear()
   select(bradley.CLAUDE)
   assert bradley.advanced_frogpilot_active(cp)
-  bradley._frogpilot_pipeline_selected.cache_clear()
+  bradley.at_start.cache_clear()
   select(bradley.FROGPILOT)
   assert not bradley.advanced_frogpilot_active(cp)
-  bradley._frogpilot_pipeline_selected.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 def test_a_new_revision_starts_the_tunes_torque_over_and_keeps_its_delay(store, monkeypatch):

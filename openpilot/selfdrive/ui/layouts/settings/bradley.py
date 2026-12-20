@@ -3,6 +3,10 @@
 StarPilot's settings rail is a fixed, pixel-positioned list that is already full on a comma 3, so the menu is a
 section at the top of the Toggles page. The single hook is in starpilot/ui/runtime_app.py (search "Bradley's menu").
 The pedal-owner bar at the bottom of the onroad status edge is drawn from starpilot/ui/onroad.py (same tag).
+
+The front page holds the choices that matter every time: driving mode, steering tune, driver monitoring. Everything else
+is in one of the GROUPS, folded until opened. In every list, a setting that does nothing in the selected mode is hidden
+(bradley.setting_applies) and keeps its value. To add a setting: bradley.DEFAULTS, applied.NAMES, DESCRIPTIONS, GROUPS.
 Descriptions support only <b>, <ul>/<li>, <br> and headings (no tables), so comparisons are ON/OFF lists.
 """
 import time
@@ -25,15 +29,13 @@ from openpilot.system.ui.lib.multilang import tr
 
 RESTART_NOTE = "<br><br>Applies on the next drive; changing it restarts openpilot if the car is on."
 
-TOGGLES = (
-  (bradley.TIRE_CORRECTION,
-   "27jwong Tire Speed Correction",
+DESCRIPTIONS = {
+  bradley.TIRE_CORRECTION: (
    "Speed correction for 27jwong's oversized tires (2285 mm vs the stock 2179 mm circumference)." +
    "<ul><li><b>ON (27jwong):</b> wheel speed × 1.049</li>" +
    "<li><b>OFF (stock tire size):</b> wheel speed × 1.000</li></ul>" +
    "Leave OFF unless your tires are 27jwong's size, or openpilot will think you are going ~5% faster than you are."),
-  (bradley.GEN2_LONG_TUNE,
-   "Longitudinal Tune: 27jwong / MoreTore",
+  bradley.GEN2_LONG_TUNE: (
    "Gas/brake tune used whenever openpilot controls speed. <b>ON</b> = 27jwong (gen2_longitudinal.py) · " +
    "<b>OFF</b> = MoreTore (identical in StarPilot-dev and mazda-frogpilot)." +
    "<ul><li><b>Proportional gain (kp):</b> ON 0.2–0.5 by speed · OFF 0</li>" +
@@ -44,8 +46,7 @@ TOGGLES = (
    "<li><b>Go-delay at a stop:</b> ON 0.2 s of steady 'go' before pulling away · OFF none</li>" +
    "<li><b>Actuator delay, stop accel, start speed:</b> same either way (0.35 s, −0.5 m/s², 0.2 m/s)</li></ul>" +
    "No effect in MRCC mode. In MRCC S&G mode only the go-delay matters (it times when the comma releases a stop)."),
-  (bradley.CLOSE_FOLLOW,
-   "Low-Speed Close Follow",
+  bradley.CLOSE_FOLLOW: (
    "How openpilot follows in slow traffic, in every personality and in experimental mode. <b>OFF</b> = StarPilot's " +
    "following, unchanged." +
    "<ul><li><b>Gap in slow traffic:</b> about a car length at a crawl instead of two-plus. Matching the car ahead: " +
@@ -57,8 +58,7 @@ TOGGLES = (
    "<li><b>Experimental mode:</b> behind a moving car under 28 mph, the model's slower pace no longer holds a big gap " +
    "open. The model still handles stops, lights and any braking it asks for.</li></ul>" +
    "Applies whenever openpilot controls speed (Blended or openpilot mode). No effect in MRCC or MRCC S&G mode."),
-  (bradley.BLENDED_FROGPILOT_STOP,
-   "Blended Stop & Go: mazda-frogpilot",
+  bradley.BLENDED_FROGPILOT_STOP: (
    "How Blended mode handles a stop and the pull-away. <b>ON</b> = as mazda-frogpilot's Blended does it:" +
    "<ul><li><b>At the stop:</b> MRCC's own brake request (openpilot's if it is braking harder, e.g. a red light)</li>" +
    "<li><b>Brake hold:</b> the first 6 s, then the car's own hold</li>" +
@@ -66,12 +66,10 @@ TOGGLES = (
    "wants to go</li></ul>" +
    "<b>OFF</b> = openpilot's command at the stop, the brake hold for the whole stop and repeated Resume presses " +
    "(what openpilot mode always uses)."),
-  (bradley.STALK_EXPERIMENTAL,
-   "4 Bars = Experimental",
+  bradley.STALK_EXPERIMENTAL: (
    "27jwong's stalk shortcut. <b>ON:</b> setting the distance to 4 bars turns on experimental mode and, in Blended " +
    "mode, hands gas and brake straight to openpilot. <b>OFF:</b> 4 bars is just the longest following distance."),
-  (bradley.STOCK_CRUISE_GESTURE,
-   "Stock MRCC Gesture",
+  bradley.STOCK_CRUISE_GESTURE: (
    "Plain Mazda radar cruise for one stretch of driving, with no openpilot gas, brake or steering." +
    "<ul><li><b>Start:</b> press the MRCC button to turn cruise on, then tap <b>Cancel twice</b> within 4 seconds, " +
    "before setting a speed. <b>STOCK MRCC</b> shows at the bottom of the screen.</li>" +
@@ -81,27 +79,18 @@ TOGGLES = (
    "<li><b>End:</b> press the MRCC button to turn cruise off. The next time cruise comes on is openpilot's again.</li>" +
    "</ul>Only in Blended or openpilot mode (MRCC and MRCC S&G modes are stock already), and <b>only with Always On " +
    "Lateral off</b>: with it on, the panda drops the cruise message whenever openpilot is out, so the gesture does nothing."),
-)
-
-DISPLAY_TOGGLE = (
-  bradley.BRADLEY_DISPLAY,
-  "Bradley's Display",
-  "Onroad additions on top of StarPilot's screen. <b>OFF</b> = StarPilot's display, unchanged." +
-  "<ul><li><b>Pedal-owner bar:</b> the bottom of the status border shows who has gas and brake: " +
-  "<b>white</b> = openpilot, <b>blue</b> = stock MRCC, in between while Blended mode crossfades. " +
-  "In MRCC S&G it turns white only while the comma holds the car at a stop. Hidden while cruise is off.</li></ul>")
-
-# read live by the UI: no restart
-LIVE_DISPLAY_TOGGLES = (
-  (bradley.FOLLOW_FROM_CAR,
-   "Follow Distance from the Car",
+  bradley.BRADLEY_DISPLAY: (
+   "Onroad additions on top of StarPilot's screen. <b>OFF</b> = StarPilot's display, unchanged." +
+   "<ul><li><b>Pedal-owner bar:</b> the bottom of the status border shows who has gas and brake: " +
+   "<b>white</b> = openpilot, <b>blue</b> = stock MRCC, in between while Blended mode crossfades. " +
+   "In MRCC S&G it turns white only while the comma holds the car at a stop. Hidden while cruise is off.</li></ul>"),
+  bradley.FOLLOW_FROM_CAR: (
    "openpilot's driving personality follows the distance bars you set with the steering-wheel button, " +
    "the same setting the car shows on the dash." +
    "<ul><li><b>1 bar:</b> Aggressive</li><li><b>2 bars:</b> Standard</li><li><b>3 bars:</b> Relaxed</li>" +
    "<li><b>4 bars:</b> Relaxed (plus experimental mode when 4 Bars = Experimental is on)</li></ul>" +
    "A personality picked in Settings holds until you next change the bars. Takes effect immediately."),
-  (bradley.STEER_COLUMN,
-   "Onroad Steering Column",
+  bradley.STEER_COLUMN: (
    "A column beside the developer sidebar, while driving:" +
    "<ul><li><b>Learned values:</b> steer delay, friction and lat-accel factor next to the tune's baseline " +
    "(green within 10%, yellow 10-25%, red over 25%)</li>" +
@@ -111,36 +100,49 @@ LIVE_DISPLAY_TOGGLES = (
    "<li><b>Clean curves:</b> share of curves taken with none of those</li>" +
    "<li><b>Torque limit:</b> how often the Mazda's torque rate limit held the steering back</li></ul>" +
    "Each drive's counts are also saved with the drive for Bradley Connect."),
-  (bradley.CAR_BARS,
-   "Car Distance Bars",
+  bradley.CAR_BARS: (
    "Beside openpilot's following-distance bars (bottom left), a second set showing the car's own distance " +
    "setting: 1 to 4 bars, as on the dash, with a small MRCC label. Hidden while MRCC is off."),
-  (bradley.INFO_LINE,
-   "Onroad Info Line",
+  bradley.INFO_LINE: (
    "One small line at the top of the driving screen: lateral tune · gas/brake mode and tune · following " +
    "(personality, and close follow when it's on). <b>STOCK MRCC</b> and <b>4 BARS = EXP</b> appear when active."),
-  (bradley.LOOKAHEAD_BAR,
-   "Lookahead Bar",
+  bradley.LOOKAHEAD_BAR: (
    "A white bar across the driving path at the point the steering controller acts on: the model's action time " +
    "(learned steer delay plus StarPilot's small fixed lead), drawn at that time ahead along the path. " +
    "It moves out with speed and with a longer delay."),
+  bradley.OP10_LEARNING: (
+   "Off by default. In OP 1.0 mode, the steering controller uses what the car has learned:" +
+   "<ul><li><b>Friction:</b> torqued's learned value instead of the tune's (upstream openpilot 1.0 locks it on a " +
+   "Mazda; it learns it only for Toyota, Hyundai, Rivian, Honda and VW). Learning stays within ±50% of the tune's " +
+   "value and takes effect once torqued has enough data.</li>" +
+   "<li><b>Lat-accel factor:</b> stays the tune's either way. The CX-30's torque curve is not a straight line, so " +
+   "torqued does not learn it on a Mazda; here it only scales friction.</li>" +
+   "<li><b>Steer delay, steer ratio, alignment:</b> learned either way, as upstream does (the delay learns above " +
+   "50 mph and is used once it is confident).</li></ul>" +
+   "The drive's steering summary records whether learned friction steered it, so drives with it on and off can be " +
+   "compared in Bradley Connect."),
+  bradley.OP10_CALM_TUNE: (
+   "Adds the calmer steering constants of the Scarab tune to this one: friction threshold 0.25, jerk gain 0.2 and a 0.6 Hz " +
+   "jerk filter, instead of openpilot 1.0's 0.2, 0.3 and 1.2 Hz. <b>OFF</b> = as upstream. Hidden with the Scarab tune, " +
+   "which always has them."),
+  bradley.OP10_CURVE_SLOWDOWN: (
+   "OP 1.0's planner slows a little for harder curves above 30 mph, from 1.6 m/s² of cornering instead of 2.8. " +
+   "<b>OFF</b> = as upstream."),
+}
+# read live by the UI; every other setting restarts openpilot when changed with the car on
+LIVE_SETTINGS = (bradley.FOLLOW_FROM_CAR, bradley.STEER_COLUMN, bradley.CAR_BARS, bradley.INFO_LINE, bradley.LOOKAHEAD_BAR)
+
+# (title, icon, what is inside, settings). The learned-values rows are added to Steering in bradley_menu_items.
+STEERING, SPEED, SCREEN = "Steering Options", "Speed & Stop Options", "Screen Options"
+GROUPS = (
+  (STEERING, "chffr_wheel.png", "What the selected tune has learned, and steering extras.",
+   (bradley.OP10_LEARNING, bradley.OP10_CALM_TUNE)),
+  (SPEED, "speed_limit.png", "Gas/brake tune, following, stops, curves and the stock MRCC gesture.",
+   (bradley.GEN2_LONG_TUNE, bradley.CLOSE_FOLLOW, bradley.FOLLOW_FROM_CAR, bradley.STALK_EXPERIMENTAL,
+    bradley.BLENDED_FROGPILOT_STOP, bradley.OP10_CURVE_SLOWDOWN, bradley.STOCK_CRUISE_GESTURE, bradley.TIRE_CORRECTION)),
+  (SCREEN, "monitoring.png", "What is drawn while driving.",
+   (bradley.BRADLEY_DISPLAY, bradley.CAR_BARS, bradley.INFO_LINE, bradley.STEER_COLUMN, bradley.LOOKAHEAD_BAR)),
 )
-
-OP10_LEARNING_DESCRIPTION = (
-  "Off by default. With the openpilot 1.0 Profile on, its steering controller uses what the car has learned:" +
-  "<ul><li><b>Friction:</b> torqued's learned value instead of the tune's (upstream openpilot 1.0 locks it on a " +
-  "Mazda; it learns it only for Toyota, Hyundai, Rivian, Honda and VW). Learning stays within ±50% of the tune's " +
-  "value and takes effect once torqued has enough data.</li>" +
-  "<li><b>Lat-accel factor:</b> stays the tune's either way. The CX-30's torque curve is not a straight line, so " +
-  "torqued does not learn it on a Mazda; here it only scales friction.</li>" +
-  "<li><b>Steer delay, steer ratio, alignment:</b> learned either way, as upstream does (the delay learns above " +
-  "50 mph and is used once it is confident).</li></ul>" +
-  "The drive's steering summary records whether learned friction steered it, so drives with it on and off can be " +
-  "compared in Bradley Connect. No effect with the profile off.")
-
-OP10_ROW_NAMES = {bradley.LATERAL_PROFILE: "Lateral Tune", bradley.DRIVER_MONITORING: "Driver Monitoring",
-                  bradley.OP10_LEARNING: "openpilot 1.0 Learning Mode",
-                  **{key: title for key, title, _ in TOGGLES + (DISPLAY_TOGGLE,) + LIVE_DISPLAY_TOGGLES}}
 
 STATUS_DESCRIPTION = (
   "Whether openpilot is running with the settings shown. Bradley's settings are read when openpilot starts, " +
@@ -152,64 +154,42 @@ STATUS_DESCRIPTION = (
   "<li><b>Red, reboot needed:</b> Ghost Mode changed. It is set when the device boots.</li></ul>" +
   "The onroad steering column and lookahead bar change right away.")
 
-# openpilot 1.0 has its own switch; the Lateral Tune selector shows none of its buttons while that is on
+MODES = tuple((key, bradley.MODE_LABELS[key]) for key in bradley.DRIVE_MODES)
+MODE_DESCRIPTION = (
+  "What drives the car. openpilot steers in all of them." +
+  "<ul><li><b>OP 1.0:</b> openpilot 1.0's own code with the Scarab model and no StarPilot rules: its controls, planner, " +
+  "lead-car detection, lane changes (blinker, then nudge the wheel) and gas and brake at all times. It takes the most " +
+  "cautious of the model, the lead car (1.45 s behind in Standard and Relaxed, 1.25 s in Aggressive) and your set speed; " +
+  "experimental mode makes no difference. Off while it runs: StarPilot's speed limits, curve and forced-stop rules, " +
+  "steering assists, model picker and Jetlink. Picking it moves the steering tune to <b>Scarab</b> and monitoring to " +
+  "<b>OP 1.0</b>; you can then pick others. Leaving it puts back what you had, unless you changed it.</li>" +
+  "<li><b>StarPilot:</b> StarPilot's openpilot has gas and brake at all times (camera-based; MRCC's request is ignored).</li>" +
+  "<li><b>Blended:</b> MRCC while cruising; crossfades to openpilot below 6.5 mph, in experimental mode (4 bars too, with " +
+  "4 Bars = Experimental on), and when a lead car is closer than 0.9 s or under 12 s to impact.</li>" +
+  "<li><b>MRCC:</b> stock Mazda radar cruise has gas and brake at all times, stops included: after ~3 s stopped, press " +
+  "Resume or tap the gas.</li>" +
+  "<li><b>MRCC S&G:</b> MRCC has gas and brake, but the comma holds the car at a stop (up to 6 s) and releases it when " +
+  "openpilot sees the lead move, you press the gas, or MRCC asks to resume. Like mazda-frogpilot with openpilot long " +
+  "off. Whether MRCC pulls away by itself after a long stop is untested on GEN2.</li></ul>" +
+  "In every mode the cruise command goes through the comma, so a comma fault still interrupts MRCC. Options that do " +
+  "nothing in the selected mode are hidden and keep their setting.")
+
 LATERAL_PROFILES = tuple((key, bradley.PROFILE_LABELS[key]) for key in bradley.LATERAL_PROFILES)
-PROFILE_NAMES = {key: bradley.PROFILE_LABELS[key] for key in bradley.LATERAL_PROFILES}
-OP10_CALM_TUNE_DESCRIPTION = (
-  "Calms OP 1.0 steering torque ripple on the CX-30 without changing friction (0.33), gains, or safety limits: "
-  "friction threshold 0.25 (from 0.2), JERK_GAIN 0.2 (from 0.3), and jerk LPF cutoff 0.6 Hz (from 1.2 Hz). "
-  "The <b>Scarab</b> lateral tune already includes this; the switch adds it to the other tunes. "
-  "Off by default for identical upstream OP 1.0 behavior."
-)
-OP10_CURVE_SLOWDOWN_DESCRIPTION = (
-  "Lowers OP 1.0's CurveSpeed threshold from 2.8 to 1.6 m/s^2 so the planner slows slightly for harder curves "
-  "above 30 mph. Off by default; shared CurveSpeed constant is unchanged."
-)
-OPENPILOT_10_DESCRIPTION = (
-  "Scarab drives, running openpilot 1.0's own code with no StarPilot rules added: its controls, planner, " +
-  "lead-car detection and lane changes. openpilot has gas and brake at all times; MRCC never takes over." +
-  "<ul><li><b>Gas and brake:</b> the most cautious of Scarab, the lead car ahead and your set speed. Experimental " +
-  "mode makes no difference.</li>" +
-  "<li><b>Lane changes:</b> blinker, then nudge the wheel. No automatic lane changes.</li>" +
-  "<li><b>Lateral Tune and Driver Monitoring:</b> switching this on moves the tune to <b>Scarab</b> (the CX-30 values " +
-  "openpilot 1.0 lacks, measured with this model: steer delay fixed at 0.36 s, friction 0.33, lat-accel factor 1.45 and " +
-  "calmer steering constants) and monitoring to <b>OP 1.0</b>. " +
-  "You can then pick others and this stays on. A tune brings its values; the steering code stays openpilot 1.0's. " +
-  "Switching this off puts back what you had, unless you changed it.</li>" +
-  "<li><b>Always On Lateral</b> works as in StarPilot, with driver monitoring counting it as engaged.</li>" +
-  "<li><b>Not active while on:</b> StarPilot's and Bradley's extras for speed limits, curves, forced stops, close " +
-  "follow, steering assists, the model picker and Jetlink.</li></ul>" +
-  "Turning it off brings back StarPilot and all your choices. Takes effect on the next drive. " +
-  "After installing or updating, Scarab is compiled for your comma once, in the background with the car off; " +
-  "until then the bundled Cheddar model drives."
-)
-_openpilot10_switch: ListItem | None = None
+PROFILE_NAMES = bradley.PROFILE_LABELS
 LATERAL_DESCRIPTION = (
-  "Steering tune. <b>27jwong</b> = fitted to his CX-30 · <b>MoreTore</b> = StarPilot-dev · " +
-  "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
-  "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = Adv. FP starting from your car's learned steer ratio · " +
-  "<b>OP 1.0</b> = FrogPilot's values with a steer delay measured on the profile, and their own learned values; " +
-  "upstream's own controller constants · <b>Scarab</b> = OP 1.0's values with everything measured with the Scarab model: a " +
-  "fixed 0.36 s steer delay and calmer steering constants (friction threshold 0.25, jerk gain 0.2, jerk filter 0.6 Hz); " +
-  "picked by the openpilot 1.0 Profile switch, the only place it has been measured. " +
-  "With that profile on, every tune brings its values to openpilot 1.0's steering code (Adv. FP and Claude without " +
-  "their FrogPilot code)." +
-  "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP and Claude 0.335 s · OP 1.0 0.37 s " +
-  "(openpilot adds 0.2 s to each, then learns) · Scarab 0.36 s in total, not learned</li>" +
-  "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
-  "4.687, 0.800, 0.182, none</li>" +
-  "<li><b>Lat-accel factor:</b> 1.45 in all</li>" +
-  "<li><b>Friction:</b> MoreTore 0.238 · the others 0.33</li>" +
-  "<li><b>Center of mass from front:</b> MoreTore 38% · the others 41% of wheelbase</li>" +
-  "<li><b>Starting steer ratio:</b> Claude 18.5 (what your car learned) · the others 15.5</li>" +
-  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · the others no</li></ul>" +
-  "Steering limits are the same in all of them. 27jwong, MoreTore, FrogPilot, OP 1.0 and Scarab use StarPilot's steering controller. " +
-  "<b>Adv. FP</b> and <b>Claude</b> run mazda-frogpilot's: its torque controller (kp 1.0, ki 0.3), its model curvature timing and " +
-  "0.1 s smoothing, one learned delay for all speeds (no speed bins), and the model's curve with no StarPilot " +
-  "lane-change smoothing, turn assist or lane centering. It steers toward where the car should be one delay ahead, " +
-  "so it starts turning into a curve sooner." +
-  "<br><br>Each tune keeps its own learned delay, torque and steer ratio: switching back restores them. " +
-  "StarPilot's gas and brake modes are unchanged.")
+  "The numbers openpilot steers with. Tap the Bradley's Menu row for all of them side by side." +
+  "<ul><li><b>27jwong:</b> fitted to his CX-30</li>" +
+  "<li><b>MoreTore:</b> StarPilot-dev</li>" +
+  "<li><b>FrogPilot:</b> mazda-frogpilot's values (your previous branch)</li>" +
+  "<li><b>Adv. FP:</b> mazda-frogpilot's values <i>and</i> its steering code: torque controller (kp 1.0, ki 0.3), 0.1 s " +
+  "smoothing, one learned delay for all speeds, and no lane-change smoothing, turn assist or lane centering. It starts " +
+  "turning into a curve sooner.</li>" +
+  "<li><b>Claude:</b> Adv. FP starting from your car's learned steer ratio</li>" +
+  "<li><b>OP 1.0:</b> FrogPilot's values with a steer delay measured in OP 1.0 mode</li>" +
+  "<li><b>Scarab:</b> OP 1.0 plus everything measured with the Scarab model: a fixed 0.36 s steer delay and calmer " +
+  "steering constants. Measured in OP 1.0 mode, which picks it.</li></ul>" +
+  "In OP 1.0 mode every tune runs on openpilot 1.0's steering code (Adv. FP and Claude without their own). Steering " +
+  "limits are the same in all of them. Each tune keeps its own learned values: switching back restores them.")
 
 LEARNED_DESCRIPTION = (
   "What the selected tune has learned while you drive, next to the values it starts from. Tap VIEW for bars " +
@@ -224,22 +204,6 @@ RESET_DESCRIPTION = (
   "baseline. Steer ratio and alignment are kept (they describe the car). Other tunes keep theirs. " +
   "If the car is on, openpilot restarts to apply it.")
 
-LONG_MODES = ("Blended", "openpilot", "MRCC", "MRCC S&G")
-LONG_MODE_DESCRIPTION = (
-  "Who controls gas and brake. openpilot always steers." +
-  "<ul><li><b>Blended:</b> MRCC while cruising; crossfades to openpilot below 6.5 mph, at 4 distance bars (with 4 Bars = Experimental on), " +
-  "in experimental mode, and when a lead car is closer than 0.9 s or under 12 s to impact.</li>" +
-  "<li><b>openpilot:</b> openpilot controls speed at all times (camera-based; MRCC's request is ignored).</li>" +
-  "<li><b>MRCC:</b> stock Mazda radar cruise controls speed at all times; openpilot passes its commands through " +
-  "unchanged, including stops: after ~3 s stopped, press Resume or tap the gas. Experimental mode and the " +
-  "longitudinal tune do nothing.</li>" +
-  "<li><b>MRCC S&G:</b> MRCC controls gas and brake, but the comma handles stop-and-go: it holds the car at a " +
-  "stop (up to 6 s) and releases it when openpilot's planner (camera) says the lead has moved, you press the gas, " +
-  "or MRCC asks to resume. Like MoreTore's mazda-frogpilot with openpilot long off. Whether MRCC then pulls away " +
-  "on its own after a long stop is untested on GEN2.</li></ul>" +
-  "In every mode the stock ACC command is relayed through the comma, so a comma fault still interrupts MRCC.")
-
-
 DM_POLICIES = tuple((key, bradley.DM_LABELS[key]) for key in bradley.DM_POLICIES)
 DM_DESCRIPTION = (
   "How strictly openpilot checks that you are watching the road. Takes effect at the next drive (or restart)." +
@@ -251,61 +215,49 @@ DM_DESCRIPTION = (
   "nothing carries over.</li>" +
   "<li><b>Relaxed:</b> alerts after 8, 13 and 20 s looking away (30, 45 and 60 s on the wheel); lockout as FrogPilot.</li>" +
   "<li><b>OP 1.0:</b> openpilot 1.0's own monitoring, including sleep detection; 15 sleep warnings in a drive lock " +
-  "openpilot out until the comma restarts. The openpilot 1.0 Profile switch selects it.</li></ul>" +
+  "openpilot out until the comma restarts. OP 1.0 mode selects it.</li></ul>" +
   "All keep the camera, the red \"disengage\" alert, and the slowdown when a red alert goes unanswered.")
 
 
-_op10_cache = {"t": -10.0, "notes": {}}
+# what the menu shows, read from disk at most twice a second (rows are read every frame)
+_shown_cache = {"t": -10.0, "settings": dict(bradley.DEFAULTS), "mode": bradley.MODE_STARPILOT, "notes": {}}
+_open_groups: set[str] = set()
+_syncs: list = []  # one per choice and toggle: puts its button where the saved setting is
 
 
-def _op10_notes() -> dict:
-  """With the openpilot 1.0 profile on: {setting: (differs from openpilot 1.0, what it does there)}."""
+def _shown() -> dict:
   now = time.monotonic()
-  if now - _op10_cache["t"] >= 0.5:
-    try:
-      _op10_cache["notes"] = bradley.openpilot10_notes(bradley.load())
-    except Exception:
-      _op10_cache["notes"] = {}
-    _op10_cache["t"] = now
-  return _op10_cache["notes"]
+  if now - _shown_cache["t"] >= 0.5:
+    settings = bradley.load()
+    _shown_cache.update(t=now, settings=settings, mode=bradley.drive_mode(settings, Params().get_bool("BlendedACC")),
+                        notes=bradley.openpilot10_notes(settings))
+  return _shown_cache
 
 
-def _op10_title(key: str, title: str) -> str:
-  """The row's title, with an asterisk while it makes openpilot 1.0 drive differently from upstream."""
-  differs = _op10_notes().get(key, (False, ""))[0]
-  return tr(title) + (" *" if differs else "")
+def _applies(key: str) -> bool:
+  return bradley.setting_applies(key, _shown()["settings"], _shown()["mode"])
 
 
-def _op10_description(key: str, description: str) -> str:
-  note = _op10_notes().get(key)
-  if note is None:
-    return description
-  differs, text = note
-  head = "* Differs from openpilot 1.0:" if differs else "With openpilot 1.0:"
-  return f"<b>{head}</b> {text}<br><br>" + description
+def _changed() -> None:
+  """After any save: one change can move others (a mode brings its tune), so every row shows what is saved now."""
+  _shown_cache["t"] = _status_cache["t"] = -10.0
+  for sync in _syncs:
+    sync()
 
 
-def _op10_summary() -> str:
-  differs = [OP10_ROW_NAMES.get(k, k) for k, (d, _) in _op10_notes().items() if d]
-  if not differs:
-    return ""
-  return ("<br><br><b>* Now differs from openpilot 1.0:</b> " + ", ".join(differs) +
-          ". Each is marked with an asterisk; its description says why.")
+def _title(key: str) -> str:
+  """The row's title, with an asterisk while it makes OP 1.0 mode drive differently from upstream openpilot 1.0."""
+  return tr(applied.NAMES[key]) + (" *" if key in _shown()["notes"] else "")
 
 
-def _dm_callback(item, index: int) -> None:
-  try:
-    bradley.save(bradley.DRIVER_MONITORING, DM_POLICIES[index][0])
-  except (OSError, ValueError):
-    cloudlog.exception("bradley menu: failed to save driver monitoring policy")
-  item.action_item.set_selected_button(_current_dm_policy())
-  _op10_cache["t"] = -10.0
-  _request_restart()
+def _description(key: str, text: str) -> str:
+  note = _shown()["notes"].get(key)
+  return (f"<b>* Differs from openpilot 1.0:</b> {note}<br><br>" if note else "") + tr(text)
 
 
-def _current_dm_policy() -> int:
-  current = bradley.load()[bradley.DRIVER_MONITORING]
-  return next((i for i, (key, _) in enumerate(DM_POLICIES) if key == current), 0)
+def _departures() -> str:
+  names = [applied.NAMES[key] for key in _shown()["notes"]]
+  return "<br><br><b>* Now differs from openpilot 1.0:</b> " + ", ".join(names) + "." if names else ""
 
 
 def _request_restart() -> None:
@@ -436,100 +388,127 @@ def _toggle_callback(item, key: str, state: bool, restart: bool = True) -> bool:
     item.action_item.set_state(bradley.load()[key])  # show what is actually stored
     return False
   item.action_item.set_state(state)
+  _changed()
   if restart:
     _request_restart()
-  _status_cache["t"] = -10.0
-  _op10_cache["t"] = -10.0
   return True
 
 
-def _sync_openpilot10_switch() -> None:
-  """Picking an MRCC or Blended gas/brake mode switches the openpilot 1.0 profile off."""
-  if _openpilot10_switch is not None:
-    _openpilot10_switch.action_item.set_state(bradley.load()[bradley.OPENPILOT_10])
+def _save_mode(mode: str) -> None:
+  if mode in (bradley.MODE_STARPILOT, bradley.MODE_BLENDED):
+    Params().put_bool("BlendedACC", mode == bradley.MODE_BLENDED, block=True)
+  bradley.save_drive_mode(mode)
 
 
-def _current_long_mode() -> int:
-  settings = bradley.load()
-  if settings[bradley.MRCC_ONLY]:
-    return 2
-  if settings[bradley.MRCC_SNG]:
-    return 3
-  return 0 if Params().get_bool("BlendedACC") and not settings[bradley.OPENPILOT_10] else 1
+def _choice_row(title, description, options, current, save, width: int, icon: str) -> ListItem:
+  """One row with a button per option. options: (value, label); current() reads the saved value, save(value) stores it."""
+  values = [value for value, _ in options]
+
+  def index() -> int:
+    return values.index(current()) if current() in values else -1
+
+  def chosen(i: int) -> None:
+    try:
+      save(values[i])
+    except (OSError, ValueError):
+      cloudlog.exception("bradley menu: failed to save %s", values[i])
+    _changed()
+    _request_restart()
+
+  item = multiple_button_item(title, description, buttons=[lambda n=n: tr(n) for _, n in options], selected_index=index(),
+                              button_width=width, callback=chosen, icon=icon)
+  item.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
+  _syncs.append(lambda: item.action_item.set_selected_button(index()))
+  return item
 
 
-def _long_mode_callback(item, index: int) -> None:
-  try:
-    bradley.save(bradley.MRCC_ONLY, index == 2)
-    bradley.save(bradley.MRCC_SNG, index == 3)
-    if index in (0, 1):
-      Params().put_bool("BlendedACC", index == 0, block=True)
-    if index == 0:
-      bradley.save(bradley.OPENPILOT_10, False)  # Blended hands the pedals to MRCC
-  except OSError:
-    cloudlog.exception("bradley menu: failed to save long mode")
-  item.action_item.set_selected_button(_current_long_mode())
-  _sync_openpilot10_switch()
-  _op10_cache["t"] = -10.0
-  _request_restart()
+def _toggle_row(key: str, icon: str) -> ListItem:
+  restart = key not in LIVE_SETTINGS
+  item = toggle_item(lambda: _title(key), lambda: _description(key, DESCRIPTIONS[key] + (RESTART_NOTE if restart else "")),
+                     _shown()["settings"][key], icon=icon,
+                     callback=lambda state: _toggle_callback(item, key, state, restart=restart))
+  _syncs.append(lambda: item.action_item.set_state(_shown()["settings"][key]))
+  return item
 
 
-def _lateral_callback(item, index: int) -> None:
-  try:
-    bradley.save(bradley.LATERAL_PROFILE, LATERAL_PROFILES[index][0])
-  except (OSError, ValueError):
-    cloudlog.exception("bradley menu: failed to save lateral profile")
-  item.action_item.set_selected_button(_current_lateral_profile())
-  _sync_openpilot10_switch()
-  _op10_cache["t"] = -10.0
-  _request_restart()
+def _group_rows(title: str, icon: str, description: str, keys: tuple, extra=()) -> list[ListItem]:
+  """A row that folds its settings in and out. Settings that do nothing in the selected mode stay hidden."""
+  def toggle() -> None:
+    _open_groups.symmetric_difference_update((title,))
 
+  def hidden() -> str:
+    names = [applied.NAMES[key] for key in keys if not _applies(key)]
+    mode = bradley.MODE_LABELS[_shown()["mode"]]
+    return f"<br><br><b>Hidden, no effect in {mode} with this tune:</b> {', '.join(names)}." if names else ""
 
-def _current_lateral_profile() -> int:
-  current = bradley.load()[bradley.LATERAL_PROFILE]
-  return next((i for i, (key, _) in enumerate(LATERAL_PROFILES) if key == current), -1)
+  def summary() -> str:
+    off = sum(not _applies(key) for key in keys)
+    return f"{len(keys) + len(extra) - off} settings" + (f", {off} hidden in this mode" if off else "")
+
+  header = button_item(lambda: tr(title), lambda: tr("HIDE") if title in _open_groups else tr("SHOW"),
+                       lambda: tr(description) + hidden(), callback=toggle)
+  header.action_item.set_value(summary)
+  rows = [header]
+  for item in extra:
+    item.set_visible(lambda: title in _open_groups)
+    rows.append(item)
+  for key in keys:
+    item = _toggle_row(key, icon)
+    item.set_visible(lambda key=key: title in _open_groups and _applies(key))
+    rows.append(item)
+  return rows
 
 
 # ---- comparison table, opened by tapping the menu header -----------------------------------------------------------
 # Each page: title, column headers, column width fractions, rows, footer. A one-cell row is a section header.
+def _tune_rows() -> tuple:
+  """The tunes' numbers, from the values they steer with (bradley.LATERAL_PROFILE_VALUES)."""
+  def row(label, cell) -> tuple:
+    return (label, *(cell(key, bradley.LATERAL_PROFILE_VALUES[key]) for key in bradley.LATERAL_PROFILES))
+
+  def pipeline(key) -> bool:
+    return bradley.uses_frogpilot_pipeline(key)
+
+  return (
+    row("Steer delay (+0.2 s added)", lambda k, v: f"{v['fixed_delay']:g} s total" if "fixed_delay" in v else f"{v['steer_actuator_delay']:g} s"),
+    row("Learned delay", lambda k, v: "fixed" if "fixed_delay" in v else "one value" if pipeline(k) else "by speed *"),
+    row("Torque curve a, b, c", lambda k, v: ", ".join(f"{x:.3f}" for x in v["torque_curve"][:3])),
+    row("Torque offset", lambda k, v: f"{v['torque_curve'][3]:+.3f}" if v["torque_curve"][3] else "none"),
+    row("Lat-accel factor", lambda k, v: f"{v['lat_accel_factor']:g}"),
+    row("Friction", lambda k, v: f"{v['friction']:g}"),
+    row("Friction threshold", lambda k, v: "0.3" if pipeline(k) else "0.25" if v.get("calm") else "0.2"),
+    row("Center of mass from front", lambda k, v: f"{v['center_to_front_ratio']:.0%}"),
+    row("Starting steer ratio", lambda k, v: f"{v.get('steer_ratio', bradley.DEFAULT_STEER_RATIO):g}"),
+    row("Steer while stopped", lambda k, v: "yes" if v["steer_at_standstill"] else "no"),
+    row("Steering controller *", lambda k, v: "FrogPilot" if pipeline(k) else "StarPilot"),
+  )
+
+
 GUIDE_PAGES = (
-  ("Tunes: what each choice sets",
-   ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP", "Claude", "OP 1.0", "Scarab"),
+  ("Steering Tune: what each choice sets", ("Setting", *(name for _, name in LATERAL_PROFILES)),
    (0.20, 0.13, 0.11, 0.11, 0.11, 0.11, 0.11, 0.12),
-   (("Steering (Lateral Tune selector)",),
-    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s", "0.335 s", "0.37 s", "0.36 s total"),
-    ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182",
-     "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182"),
-    ("Torque offset", "+0.023", "none", "none", "none", "none", "none", "none"),
-    ("Lat-accel factor", "1.45", "1.45", "1.45", "1.45", "1.45", "1.45", "1.45"),
-    ("Friction", "0.33", "0.238", "0.33", "0.33", "0.33", "0.33", "0.33"),
-    ("Friction threshold", "0.2", "0.2", "0.2", "0.3", "0.3", "0.2", "0.25"),
-    ("Center of mass from front", "41%", "38%", "41%", "41%", "41%", "41%", "41%"),
-    ("Starting steer ratio", "15.5", "15.5", "15.5", "15.5", "18.5", "15.5", "15.5"),
-    ("Steer while stopped", "yes", "yes", "no", "no", "no", "no", "no"),
-    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot", "FrogPilot", "openpilot 1.0", "openpilot 1.0"),
-    ("Learned delay", "by speed", "by speed", "by speed", "one value", "one value", "one value", "fixed"),
-    ("Gas & brake (Longitudinal Tune: ON = 27jwong, OFF = MoreTore & FrogPilot)",),
-    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0", "0", "0", "0"),
-    ("Integral gain ki", "1.0", "0.1", "0.1", "0.1", "0.1", "0.1", "0.1"),
-    ("Speed-error filter", "0.10 s", "none", "none", "none", "none", "none", "none"),
-    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none", "none", "none", "none", "none"),
-    ("Go-delay at a stop", "0.2 s", "none", "none", "none", "none", "none", "none"),
-    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5",
-     "0.35 s / -0.5", "0.35 s / -0.5"),
-    ("Tires (Tire Speed Correction)",),
-    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000", "x1.000", "x1.000", "x1.000", "x1.000")),
-   "Tap for longitudinal control modes (1/2)"),
-  ("Longitudinal Control: who drives the pedals",
+   _tune_rows() + (("* In OP 1.0 mode every tune runs on openpilot 1.0's controller with one learned delay for all speeds",),),
+   "Tap for gas & brake (1/3)"),
+  ("Gas & Brake Tune and tires", ("Setting", "ON: 27jwong", "OFF: MoreTore, FrogPilot"), (0.34, 0.33, 0.33),
+   (("Proportional gain kp", "0.2 - 0.5 by speed", "0"),
+    ("Integral gain ki", "1.0", "0.1"),
+    ("Speed-error filter", "0.10 s", "none"),
+    ("Brake overshoot cap", "0.1 m/s² past plan", "none"),
+    ("Go-delay at a stop", "0.2 s", "none"),
+    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5"),
+    ("27jwong Tire Speed Correction: wheel speed scale", "x1.049 (his tires)", "x1.000")),
+   "Tap for driving modes (2/3)"),
+  ("Driving Mode: who drives the pedals",
    ("Mode", "While moving", "Stops & pulling away", "Experimental mode"), (0.16, 0.36, 0.28, 0.20),
-   (("Blended", "MRCC cruising; crossfades to comma below 6.5 mph, at 1 bar, in experimental, or with a close " +
-                "(under 0.9 s) or closing (under 12 s) lead", "comma", "hands control to comma"),
-    ("openpilot", "comma (camera) always", "comma", "yes"),
+   (("OP 1.0", "openpilot 1.0 always, with the Scarab model", "openpilot 1.0", "no effect"),
+    ("StarPilot", "comma (camera) always", "comma", "yes"),
+    ("Blended", "MRCC cruising; crossfades to comma below 6.5 mph, at 4 bars (4 Bars = Experimental), in experimental, or " +
+                "with a close (under 0.9 s) or closing (under 12 s) lead", "comma", "hands control to comma"),
     ("MRCC", "MRCC (radar) always", "MRCC: after ~3 s press Resume or tap gas", "no effect"),
     ("MRCC S&G", "MRCC (radar) always", "comma holds up to 6 s, releases when the lead moves", "only stops and launches"),
-    ("FrogPilot replica: Lateral Adv. FP + MRCC S&G + Longitudinal Tune OFF + Tire OFF",),
+    ("FrogPilot replica: Steering Tune Adv. FP + MRCC S&G + Gas & Brake Tune OFF + Tire OFF",),
     ("Every mode", "MRCC's command is relayed by the comma, so a comma fault still interrupts MRCC", "", "")),
-   "Tap to close (2/2)"),
+   "Tap to close (3/3)"),
 )
 
 GUIDE_BG = rl.Color(0, 0, 0, 245)
@@ -822,99 +801,37 @@ class _GuideHeader(ListItem):
 
 
 def bradley_menu_items() -> list:
-  settings = bradley.load()
-  items = [_GuideHeader(), status_item()]
+  _syncs.clear()
+  _shown_cache["t"] = -10.0
 
-  global _openpilot10_switch
-  rows = {}
+  def saved(key: str):
+    return lambda: _shown()["settings"][key]
 
-  def openpilot10_callback(state: bool) -> None:
-    _toggle_callback(_openpilot10_switch, bradley.OPENPILOT_10, state)
-    rows["mode"].action_item.selected_button = _current_long_mode()
-    rows["lateral"].action_item.selected_button = _current_lateral_profile()
-    rows["dm"].action_item.selected_button = _current_dm_policy()
-    _op10_cache["t"] = -10.0
-
-  _openpilot10_switch = toggle_item(lambda: tr("openpilot 1.0 Profile"),
-                                    lambda: tr(OPENPILOT_10_DESCRIPTION + RESTART_NOTE) + _op10_summary(),
-                                    settings[bradley.OPENPILOT_10],
-                                    callback=openpilot10_callback, icon="chffr_wheel.png")
-  items.append(_openpilot10_switch)
-  learning_holder = {}
-  learning = toggle_item(lambda: _op10_title(bradley.OP10_LEARNING, "openpilot 1.0 Learning Mode"),
-                         lambda: _op10_description(bradley.OP10_LEARNING, tr(OP10_LEARNING_DESCRIPTION + RESTART_NOTE)),
-                         settings[bradley.OP10_LEARNING], icon="chffr_wheel.png",
-                         callback=lambda state, h=learning_holder: _toggle_callback(h["item"], bradley.OP10_LEARNING, state))
-  learning_holder["item"] = learning
-  items.append(learning)
-  calm_holder = {}
-  calm = toggle_item(lambda: _op10_title(bradley.OP10_CALM_TUNE, "OP 1.0 Calm Steering Tune"),
-                     lambda: _op10_description(bradley.OP10_CALM_TUNE, tr(OP10_CALM_TUNE_DESCRIPTION + RESTART_NOTE)),
-                     settings[bradley.OP10_CALM_TUNE], icon="chffr_wheel.png",
-                     callback=lambda state, h=calm_holder: _toggle_callback(h["item"], bradley.OP10_CALM_TUNE, state))
-  calm_holder["item"] = calm
-  items.append(calm)
-  curve_holder = {}
-  curve = toggle_item(lambda: _op10_title(bradley.OP10_CURVE_SLOWDOWN, "OP 1.0 Curve Slowdown"),
-                      lambda: _op10_description(bradley.OP10_CURVE_SLOWDOWN, tr(OP10_CURVE_SLOWDOWN_DESCRIPTION + RESTART_NOTE)),
-                      settings[bradley.OP10_CURVE_SLOWDOWN], icon="speed_limit.png",
-                      callback=lambda state, h=curve_holder: _toggle_callback(h["item"], bradley.OP10_CURVE_SLOWDOWN, state))
-  curve_holder["item"] = curve
-  items.append(curve)
-  items.append(scarab_item())
-
-  mode_holder = {}
-  mode = multiple_button_item(lambda: tr("Longitudinal Control"), lambda: tr(LONG_MODE_DESCRIPTION),
-                              buttons=[lambda m=m: tr(m) for m in LONG_MODES], selected_index=_current_long_mode(),
-                              button_width=230, callback=lambda index, h=mode_holder: _long_mode_callback(h["item"], index),
-                              icon="speed_limit.png")
-  mode_holder["item"] = rows["mode"] = mode
-  mode.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
-  items.append(mode)
-
-  lat_holder = {}
-  lateral = multiple_button_item(lambda: _op10_title(bradley.LATERAL_PROFILE, "Lateral Tune"),
-                                 lambda: _op10_description(bradley.LATERAL_PROFILE, tr(LATERAL_DESCRIPTION + RESTART_NOTE)),
-                                 buttons=[lambda n=n: tr(n) for _, n in LATERAL_PROFILES],
-                                 selected_index=_current_lateral_profile(), button_width=170,
-                                 callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
-                                 icon="chffr_wheel.png")
-  lat_holder["item"] = rows["lateral"] = lateral
-  lateral.show_all_choices = True  # the large settings editor otherwise shows only 3 of the choices
-  items.append(lateral)
-
-  dm_holder = {}
-  dm = multiple_button_item(lambda: _op10_title(bradley.DRIVER_MONITORING, "Driver Monitoring"),
-                            lambda: _op10_description(bradley.DRIVER_MONITORING, tr(DM_DESCRIPTION)),
-                            buttons=[lambda n=n: tr(n) for _, n in DM_POLICIES], selected_index=_current_dm_policy(),
-                            button_width=230, callback=lambda index, h=dm_holder: _dm_callback(h["item"], index),
-                            icon="monitoring.png")
-  dm_holder["item"] = rows["dm"] = dm
-  items.append(dm)
+  def tune_name() -> str:
+    return PROFILE_NAMES[_shown()["settings"][bradley.LATERAL_PROFILE]]
 
   learned_view = LearnedTuneView()
-  learned = button_item(lambda: tr("Learned Tune: ") + PROFILE_NAMES.get(bradley.load()[bradley.LATERAL_PROFILE], ""),
-                        lambda: tr("VIEW"), lambda: tr(LEARNED_DESCRIPTION), callback=lambda: gui_app.push_widget(learned_view))
+  learned = button_item(lambda: tr("Learned Tune: ") + tune_name(), lambda: tr("VIEW"), lambda: tr(LEARNED_DESCRIPTION),
+                        callback=lambda: gui_app.push_widget(learned_view))
   learned.action_item.set_value(learned_row_value)
-  items.append(learned)
-  items.append(button_item(lambda: tr("Reset Learned Tune: ") + PROFILE_NAMES.get(bradley.load()[bradley.LATERAL_PROFILE], ""),
-                           lambda: tr("RESET"), lambda: tr(RESET_DESCRIPTION), callback=_reset_learned))
+  reset = button_item(lambda: tr("Reset Learned Tune: ") + tune_name(), lambda: tr("RESET"), lambda: tr(RESET_DESCRIPTION),
+                      callback=_reset_learned)
 
-  for key, title, desc in TOGGLES + (DISPLAY_TOGGLE,):
-    holder = {}  # the callback needs the item it belongs to, which exists only after toggle_item returns
-    item = toggle_item(lambda t=title, k=key: _op10_title(k, t),
-                       lambda d=desc, k=key: _op10_description(k, tr(d) + tr(RESTART_NOTE)), settings[key],
-                       callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state), icon="chffr_wheel.png")
-    holder["item"] = item
-    items.append(item)
-  for key, title, desc in LIVE_DISPLAY_TOGGLES:
-    holder = {}
-    item = toggle_item(lambda t=title, k=key: _op10_title(k, t), lambda d=desc, k=key: _op10_description(k, tr(d)),
-                       settings[key],
-                       callback=lambda state, h=holder, k=key: _toggle_callback(h["item"], k, state, restart=False),
-                       icon="chffr_wheel.png")
-    holder["item"] = item
-    items.append(item)
+  items = [
+    _GuideHeader(),
+    status_item(),
+    _choice_row(lambda: tr(applied.NAMES["mode"]), lambda: tr(MODE_DESCRIPTION + RESTART_NOTE) + _departures(), MODES,
+                lambda: _shown()["mode"], _save_mode, 210, "speed_limit.png"),
+    _choice_row(lambda: _title(bradley.LATERAL_PROFILE),
+                lambda: _description(bradley.LATERAL_PROFILE, LATERAL_DESCRIPTION + RESTART_NOTE), LATERAL_PROFILES,
+                saved(bradley.LATERAL_PROFILE), lambda v: bradley.save(bradley.LATERAL_PROFILE, v), 170, "chffr_wheel.png"),
+    _choice_row(lambda: _title(bradley.DRIVER_MONITORING), lambda: _description(bradley.DRIVER_MONITORING, DM_DESCRIPTION),
+                DM_POLICIES, saved(bradley.DRIVER_MONITORING), lambda v: bradley.save(bradley.DRIVER_MONITORING, v), 230,
+                "monitoring.png"),
+    scarab_item(),
+  ]
+  for title, icon, description, keys in GROUPS:
+    items += _group_rows(title, icon, description, keys, extra=(learned, reset) if title == STEERING else ())
   return items
 
 

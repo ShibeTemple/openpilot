@@ -123,7 +123,7 @@ def cx30(fingerprint="MAZDA_CX_30"):
 @pytest.fixture
 def profile(monkeypatch):
   from opendbc.car.mazda import bradley
-  monkeypatch.setattr(bradley, "_selected_tune", dict)  # no fixed delay, whatever tune another test selected
+  monkeypatch.setattr(bradley, "at_start", lambda: dict(bradley.DEFAULTS))  # no fixed delay, whatever tune another test selected
 
   def select(active):
     monkeypatch.setattr(bf, "active", lambda CP: active and CP.carFingerprint == "MAZDA_CX_30")

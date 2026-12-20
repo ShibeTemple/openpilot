@@ -32,7 +32,7 @@ def test_car_off_changes_load_by_themselves(menu):
   s = applied.status(onroad=False)
   assert s.level == applied.NEXT_DRIVE
   assert s.color == applied.COLORS[applied.CURRENT]  # green: nothing to do
-  assert s.changes == ("Lateral Tune Adv. FP → Claude", "Longitudinal Control Blended / openpilot → MRCC")
+  assert s.changes == ("Driving Mode StarPilot / Blended → MRCC", "Steering Tune Adv. FP → Claude")
 
 
 def test_car_on_with_older_settings_needs_a_restart(menu):
@@ -40,7 +40,7 @@ def test_car_on_with_older_settings_needs_a_restart(menu):
   applied.record_drive()
   bradley.save(bradley.TIRE_CORRECTION, True)
   s = applied.status(onroad=True)
-  assert (s.level, s.title, s.changes) == (applied.RESTART, "Restart needed", ("Tire Speed Correction on",))
+  assert (s.level, s.title, s.changes) == (applied.RESTART, "Restart needed", ("27jwong Tire Speed Correction on",))
 
   applied.record_drive()  # openpilot restarted and picked them up
   assert applied.status(onroad=True).level == applied.CURRENT
@@ -68,7 +68,7 @@ def test_ghost_mode_needs_a_reboot(menu):
   for onroad in (False, True):
     s = applied.status(onroad)
     assert (s.level, s.title) == (applied.REBOOT, "Reboot needed")
-    assert s.changes == ("Ghost Mode off", "Lateral Tune Adv. FP → FrogPilot")
+    assert s.changes == ("Ghost Mode off", "Steering Tune Adv. FP → FrogPilot")
 
 
 def test_live_display_rows_never_need_a_restart(menu):
@@ -122,7 +122,7 @@ def test_onroad_info_line():
   assert applied.info_line_text(s, None, True, 2, False) == "Adv. FP  |  Blended · 27jwong long  |  Relaxed"
   s.update({b.LATERAL_PROFILE: b.CLAUDE, b.CLOSE_FOLLOW: True, b.STALK_EXPERIMENTAL: True})
   assert (applied.info_line_text(s, None, False, 0, True) ==
-          "Claude  |  openpilot · 27jwong long  |  Aggressive · close follow · 4 bars = exp  |  STOCK MRCC")
+          "Claude  |  StarPilot · 27jwong long  |  Aggressive · close follow · 4 bars = exp  |  STOCK MRCC")
   assert applied.info_line_text(dict(s, **{b.MRCC_SNG: True}), None, True, 1, False) == "Claude  |  MRCC S&G"
   # what card started with wins over a menu change that hasn't loaded yet
   assert applied.info_line_text(dict(b.DEFAULTS), {b.LATERAL_PROFILE: b.MORETORE}, True, 1, False).startswith("MoreTore")

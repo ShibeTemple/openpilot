@@ -33,18 +33,14 @@ CASES = {
   "driver on the gas": (GAS_OVERRIDE, 2100, 1, 0, 0, False, (2000, 0, 0)),
   "driver brakes": (READY, 1900, 1, 1, 0, False, (2000, 0, 0)),
 }
-CACHES = (bradley._openpilot10_selected, bradley._mrcc_sng_enabled, bradley._mrcc_only_enabled, bradley._selected_tune,
-          bradley._frogpilot_pipeline_selected, bradley._blended_frogpilot_stop_default)
 
 
 @pytest.fixture(autouse=True)
 def fresh_settings(monkeypatch):
-  for cached in CACHES:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
   yield
   monkeypatch.undo()
-  for cached in CACHES:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 class Panda:

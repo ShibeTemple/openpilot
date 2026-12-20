@@ -133,6 +133,23 @@ DM_STARPILOT, DM_FROGPILOT, DM_RELAXED, DM_OP10 = "starpilot", "frogpilot", "rel
 DM_POLICIES = (DM_STARPILOT, DM_FROGPILOT, DM_RELAXED, DM_OP10)
 DM_LABELS = {DM_STARPILOT: "StarPilot", DM_FROGPILOT: "FrogPilot", DM_RELAXED: "Relaxed", DM_OP10: "OP 1.0"}
 
+# Driving mode: what drives the car. One choice in the menu, stored as OPENPILOT_10, MRCC_ONLY and MRCC_SNG here plus
+# StarPilot's own BlendedACC param (Blended vs StarPilot), which is what every process already reads.
+MODE_OP10, MODE_STARPILOT, MODE_BLENDED, MODE_MRCC, MODE_MRCC_SNG = "openpilot10", "starpilot", "blended", "mrcc", "mrcc_sng"
+DRIVE_MODES = (MODE_OP10, MODE_STARPILOT, MODE_BLENDED, MODE_MRCC, MODE_MRCC_SNG)
+MODE_LABELS = {MODE_OP10: "OP 1.0", MODE_STARPILOT: "StarPilot", MODE_BLENDED: "Blended", MODE_MRCC: "MRCC",
+               MODE_MRCC_SNG: "MRCC S&G"}
+# Settings that do something in some modes only; every other setting works in all of them.
+SETTING_MODES = {
+  OP10_LEARNING: (MODE_OP10,),
+  OP10_CALM_TUNE: (MODE_OP10,),
+  OP10_CURVE_SLOWDOWN: (MODE_OP10,),
+  GEN2_LONG_TUNE: (MODE_STARPILOT, MODE_BLENDED, MODE_MRCC_SNG),
+  STALK_EXPERIMENTAL: (MODE_STARPILOT, MODE_BLENDED, MODE_MRCC_SNG),
+  CLOSE_FOLLOW: (MODE_STARPILOT, MODE_BLENDED),
+  BLENDED_FROGPILOT_STOP: (MODE_BLENDED,),
+}
+
 DEFAULTS = {
   DRIVER_MONITORING: DM_FROGPILOT,
   TIRE_CORRECTION: False,
@@ -284,6 +301,35 @@ def _switch_openpilot10(settings: dict, on: bool) -> None:
       settings[DRIVER_MONITORING] = settings.get(DM_BEFORE_OP10) or DEFAULTS[DRIVER_MONITORING]
 
 
+def drive_mode(settings: dict, blended: bool) -> str:
+  """The driving mode these settings (and StarPilot's BlendedACC param) select."""
+  if settings.get(OPENPILOT_10):
+    return MODE_OP10
+  if settings.get(MRCC_ONLY):
+    return MODE_MRCC
+  if settings.get(MRCC_SNG):
+    return MODE_MRCC_SNG
+  return MODE_BLENDED if blended else MODE_STARPILOT
+
+
+def save_drive_mode(mode: str) -> None:
+  """Select a driving mode. Blended vs StarPilot is StarPilot's BlendedACC param, which the menu writes."""
+  if mode not in DRIVE_MODES:
+    raise ValueError(f"unknown driving mode {mode!r}")
+  settings = _stored()
+  _switch_openpilot10(settings, mode == MODE_OP10)
+  if mode != MODE_OP10:  # OP 1.0 only masks these (load): the choice underneath is kept
+    settings[MRCC_ONLY], settings[MRCC_SNG] = mode == MODE_MRCC, mode == MODE_MRCC_SNG
+  _write(settings)
+
+
+def setting_applies(key: str, settings: dict, mode: str) -> bool:
+  """Whether a setting changes anything in this mode with this tune (the menu hides it otherwise; its value is kept)."""
+  if key == OP10_CALM_TUNE and LATERAL_PROFILE_VALUES[settings[LATERAL_PROFILE]].get("calm"):
+    return False  # the tune already includes it
+  return mode in SETTING_MODES.get(key, DRIVE_MODES)
+
+
 def save(key: str, value) -> None:
   settings = _stored()
   if key == LATERAL_PROFILE:
@@ -300,6 +346,10 @@ def save(key: str, value) -> None:
     settings[key] = bool(value)
     if value and key in (MRCC_ONLY, MRCC_SNG):
       _switch_openpilot10(settings, False)  # the profile is openpilot longitudinal
+  _write(settings)
+
+
+def _write(settings: dict) -> None:
   settings[OP10_RULES] = OP10_RULES_VERSION
   path = settings_path()
   os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -346,24 +396,26 @@ def apply_torque_curve(curves: dict) -> None:
 
 
 @cache
+def at_start() -> dict:
+  """The settings this process runs with, read once at first use. The controls ask every frame (100 Hz), and a mid-drive
+  change must not run half-applied: it restarts openpilot. Settings that may change live go through _live()."""
+  return load()
+
+
+def _live(key: str) -> bool:
+  """A LIVE_SAFE setting: bradleysinkd's live value when there is one, else what this process started with."""
+  try:
+    return bool(live_value(key, at_start()[key]))
+  except Exception:  # called from the control loop
+    return False
+
+
 def uses_frogpilot_pipeline(profile: str) -> bool:
   return profile in FROGPILOT_PIPELINE
 
 
-@cache
-def _openpilot10_selected() -> bool:
-  return bool(load()[OPENPILOT_10])  # read once per process, like the pipeline choice below: a change restarts openpilot
-
-
 def openpilot10_active(cp) -> bool:
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and _openpilot10_selected()
-
-
-@cache
-def _frogpilot_pipeline_selected() -> bool:
-  # read once per process, like the torque controller and modeld choose theirs: controlsd asks every frame (100 Hz),
-  # and a mid-drive change must not run a mixed pipeline before the restart lands
-  return runs_frogpilot_pipeline(load())
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and at_start()[OPENPILOT_10]
 
 
 def runs_frogpilot_pipeline(settings: dict) -> bool:
@@ -381,50 +433,33 @@ def learned_torque_applied(settings: dict) -> bool:
   return not runs_frogpilot_pipeline(settings)
 
 
-@cache
-def _op10_learning_selected() -> bool:
-  return bool(load()[OP10_LEARNING])  # read once per process: a change restarts openpilot
-
-
 def openpilot10_learning(cp) -> bool:
-  """The openpilot 1.0 profile's controller applies torqued's learned values on this car (Learning Mode)."""
-  return openpilot10_active(cp) and _op10_learning_selected()
+  """The openpilot 1.0 profile's controller applies torqued's learned values on this car (Learned Friction)."""
+  return openpilot10_active(cp) and at_start()[OP10_LEARNING]
 
 
-@cache
-def _op10_calm_tune_selected() -> bool:
-  return bool(load()[OP10_CALM_TUNE])  # read once per process: a change restarts openpilot
-
-
-@cache
-def _selected_tune() -> dict:
-  # read once per process, like the pipeline choice: a change restarts openpilot
-  return LATERAL_PROFILE_VALUES.get(load()[LATERAL_PROFILE], {})
+def _tune_at_start(cp) -> dict:
+  return LATERAL_PROFILE_VALUES[at_start()[LATERAL_PROFILE]] if cp.carFingerprint == CAR.MAZDA_CX_30 else {}
 
 
 def profile_calm_tune(cp) -> bool:
   """The selected lateral tune itself brings the calmer friction/jerk/LPF constants (Scarab), whichever controller runs."""
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and bool(_selected_tune().get("calm"))
+  return bool(_tune_at_start(cp).get("calm"))
 
 
 def fixed_lateral_delay(cp) -> float | None:
   """The total steer delay the selected tune fixes (Scarab), or None to use the learned one."""
-  return _selected_tune().get("fixed_delay") if cp.carFingerprint == CAR.MAZDA_CX_30 else None
+  return _tune_at_start(cp).get("fixed_delay")
 
 
 def openpilot10_calm_tune(cp) -> bool:
   """The openpilot 1.0 profile's controller uses the calmer friction/jerk/LPF constants on the CX-30."""
-  return openpilot10_active(cp) and (_op10_calm_tune_selected() or profile_calm_tune(cp))
-
-
-@cache
-def _op10_curve_slowdown_selected() -> bool:
-  return bool(load()[OP10_CURVE_SLOWDOWN])  # read once per process: a change restarts openpilot
+  return openpilot10_active(cp) and (at_start()[OP10_CALM_TUNE] or profile_calm_tune(cp))
 
 
 def openpilot10_curve_slowdown(cp) -> bool:
   """The openpilot 1.0 planner uses the gentler 1.6 m/s^2 CurveSpeed threshold on the CX-30."""
-  return openpilot10_active(cp) and _op10_curve_slowdown_selected()
+  return openpilot10_active(cp) and at_start()[OP10_CURVE_SLOWDOWN]
 
 
 def _tune_differences(profile: str) -> str:
@@ -441,95 +476,51 @@ def _tune_differences(profile: str) -> str:
   return ", ".join(out)
 
 
-def openpilot10_notes(settings: dict) -> dict[str, tuple[bool, str]]:
-  """With the openpilot 1.0 profile on: for each of Bradley's settings, whether it makes openpilot 1.0 drive differently
-  from upstream (shown with an asterisk), and a line saying what it does there. Empty with the profile off."""
+def openpilot10_notes(settings: dict) -> dict[str, str]:
+  """In OP 1.0 mode: each setting that makes it drive differently from upstream openpilot 1.0, and how. The menu marks
+  those with an asterisk. Empty in the other modes."""
   if not settings.get(OPENPILOT_10):
     return {}
-  notes: dict[str, tuple[bool, str]] = {}
-  profile = settings[LATERAL_PROFILE]
-  calm_profile = bool(LATERAL_PROFILE_VALUES.get(profile, {}).get("calm"))
+  notes: dict[str, str] = {}
+  profile, dm = settings[LATERAL_PROFILE], settings[DRIVER_MONITORING]
+  values = LATERAL_PROFILE_VALUES[profile]
   if profile == SCARAB:
-    notes[LATERAL_PROFILE] = (True, "Scarab is the OP 1.0 tune plus what was measured with the Scarab model: steer delay " +
-                              f"fixed at {LATERAL_PROFILE_VALUES[SCARAB]['fixed_delay']:g} s, friction threshold 0.25, " +
-                              "JERK_GAIN 0.2 and a 0.6 Hz jerk filter. Pick OP 1.0 for upstream's own constants and a " +
-                              "learned delay.")
+    notes[LATERAL_PROFILE] = (f"Scarab adds what was measured with the Scarab model: steer delay fixed at {values['fixed_delay']:g} s, " +
+                              "friction threshold 0.25, jerk gain 0.2 and a 0.6 Hz jerk filter. Pick OP 1.0 for upstream's own " +
+                              "constants and a learned delay.")
   elif profile != OP10:
     differences = _tune_differences(profile)
-    notes[LATERAL_PROFILE] = (True, f"openpilot 1.0 steers with the OP 1.0 tune. {PROFILE_LABELS.get(profile, profile)} " +
-                              "gives upstream's steering controller different numbers" +
+    notes[LATERAL_PROFILE] = (f"{PROFILE_LABELS[profile]} gives upstream's steering controller different numbers" +
                               (f" ({differences})" if differences else "") + ", not measured with openpilot 1.0." +
                               (" Its FrogPilot steering code does not run here." if uses_frogpilot_pipeline(profile) else ""))
-  else:
-    notes[LATERAL_PROFILE] = (False, "OP 1.0 is the tune measured with openpilot 1.0.")
-  notes[OP10_LEARNING] = ((True, "the steering controller uses torqued's learned friction instead of the tune's " +
-                            f"{LATERAL_PROFILE_VALUES.get(profile, LATERAL_PROFILE_VALUES[OP10])['friction']:g}; upstream " +
-                            "locks it on a Mazda.") if settings.get(OP10_LEARNING) else
-                           (False, "off: friction is the tune's, as upstream steers a Mazda. Steer delay is learned " +
-                            "either way" + (", but the Scarab tune steers with its fixed one." if calm_profile else ".")))
-  notes[OP10_CALM_TUNE] = (False, "already part of the Scarab lateral tune; this switch only adds it to the other " +
-                           "tunes.") if calm_profile else ((True, "friction threshold 0.25, JERK_GAIN 0.2, LPF cutoff 0.6 Hz in OP 1.0 steering " +
-                             "controller; calmer torque output, off by default.") if settings.get(OP10_CALM_TUNE) else
-                            (False, "off: upstream OP 1.0 constants (friction threshold 0.2, JERK_GAIN 0.3, LPF 1.2 Hz)."))
-  notes[OP10_CURVE_SLOWDOWN] = ((True, "CurveSpeed acts at 1.6 m/s^2 instead of 2.8 m/s^2 in OP 1.0 planner.")
-                                if settings.get(OP10_CURVE_SLOWDOWN) else
-                                (False, "off: upstream CurveSpeed threshold (2.8 m/s^2)."))
-  dm = settings[DRIVER_MONITORING]
-  notes[DRIVER_MONITORING] = ((True, f"{DM_LABELS.get(dm, dm)} replaces openpilot 1.0's own driver monitoring " +
-                               "(upstream's policy and timings).") if dm != DM_OP10 else
-                              (False, "OP 1.0 is upstream openpilot 1.0's own monitoring."))
-  notes[TIRE_CORRECTION] = ((True, "every openpilot 1.0 process sees the wheel speed x 1.049; upstream uses the car's " +
-                             "speed as it is. Right only on 27jwong's tire size: on stock tires openpilot 1.0 thinks " +
-                             "you are going about 5% faster than you are.") if settings[TIRE_CORRECTION] else
-                            (False, "off: openpilot 1.0 sees the car's own speed, as upstream does."))
-  no_effect = "no effect while the openpilot 1.0 Profile is on"
-  notes[GEN2_LONG_TUNE] = (False, f"{no_effect}: upstream's own gas/brake controller runs.")
-  notes[CLOSE_FOLLOW] = (False, f"{no_effect}: upstream's planner sets the following gap.")
-  notes[STALK_EXPERIMENTAL] = (False, f"{no_effect}: 4 bars is the longest following distance (Relaxed).")
-  notes[BLENDED_FROGPILOT_STOP] = (False, f"{no_effect}. Blended mode is off in openpilot 1.0 (openpilot keeps gas " +
-                                   "and brake, as upstream does), and this only changes Blended's stops. Safe to " +
-                                   "leave on: it applies again when you go back to Blended.")
-  notes[STOCK_CRUISE_GESTURE] = (False, "does not change how openpilot 1.0 drives: it acts only when you do the " +
-                                 "gesture, and then openpilot, 1.0 included, is out for that stretch.")
-  notes[FOLLOW_FROM_CAR] = (False, "works the way upstream does: upstream also sets the personality from a car's " +
-                            "distance button. openpilot 1.0 follows at 1.45 s in Standard and Relaxed and 1.25 s in " +
-                            "Aggressive (1 bar); the planner takes the lowest of the model's, that follow distance's " +
-                            "and the set speed's acceleration.")
-  display_only = "display only: does not change how openpilot 1.0 drives."
-  for key in (BRADLEY_DISPLAY, CAR_BARS, INFO_LINE):
-    notes[key] = (False, display_only)
-  notes[STEER_COLUMN] = (False, display_only + " Friction and lat-accel factor show as fixed: openpilot 1.0 steers " +
-                         "the CX-30 with the tune's values, not the learned ones.")
-  notes[LOOKAHEAD_BAR] = (False, display_only + " Drawn where openpilot 1.0's model action is read (the delay in use " +
-                          "+ 0.075 s), for every tune.")
+  if settings.get(OP10_LEARNING):
+    notes[OP10_LEARNING] = (f"steers with the learned friction instead of the tune's {values['friction']:g}; upstream locks " +
+                            "it on a Mazda.")
+  if settings.get(OP10_CALM_TUNE) and not values.get("calm"):
+    notes[OP10_CALM_TUNE] = "friction threshold 0.25, jerk gain 0.2 and a 0.6 Hz jerk filter instead of 0.2, 0.3 and 1.2 Hz."
+  if settings.get(OP10_CURVE_SLOWDOWN):
+    notes[OP10_CURVE_SLOWDOWN] = "slows for curves from 1.6 m/s² instead of 2.8 m/s²."
+  if dm != DM_OP10:
+    notes[DRIVER_MONITORING] = f"{DM_LABELS[dm]} replaces openpilot 1.0's own driver monitoring."
+  if settings[TIRE_CORRECTION]:
+    notes[TIRE_CORRECTION] = ("sees the wheel speed × 1.049. Right only on 27jwong's tire size: on stock tires openpilot " +
+                              "thinks you are going about 5% faster than you are.")
   return notes
 
 
 def advanced_frogpilot_active(cp) -> bool:
   """Adv. FP and Claude: modeld, lagd, controlsd and the torque controller run mazda-frogpilot's lateral pipeline."""
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and _frogpilot_pipeline_selected()
-
-
-@cache
-def _mrcc_sng_enabled() -> bool:
-  # read once per process: carcontroller calls this every frame, and a mode change restarts openpilot
-  settings = load()
-  return settings[MRCC_SNG] and not settings[MRCC_ONLY]
-
-
-@cache
-def _mrcc_only_enabled() -> bool:
-  return load()[MRCC_ONLY]  # read once per process, as above
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and runs_frogpilot_pipeline(at_start())
 
 
 def mrcc_only(cp) -> bool:
   """MRCC mode: the radar's accel, HOLD and RESUME all go to the car; openpilot steers."""
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and _mrcc_only_enabled()
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and at_start()[MRCC_ONLY]
 
 
 def mrcc_passthrough(cp) -> bool:
   """MRCC and MRCC + stop-and-go: the radar's accel request goes to the car in place of openpilot's."""
-  return cp.carFingerprint == CAR.MAZDA_CX_30 and (_mrcc_only_enabled() or _mrcc_sng_enabled())
+  return cp.carFingerprint == CAR.MAZDA_CX_30 and (at_start()[MRCC_ONLY] or at_start()[MRCC_SNG])
 
 
 def holds_whole_stop(cp) -> bool:
@@ -550,7 +541,7 @@ def gen2_long_policy_for(cp):
 def _blended_acc() -> bool:
   try:
     from openpilot.common.params import Params
-    return not _openpilot10_selected() and Params().get_bool("BlendedACC")
+    return not at_start()[OPENPILOT_10] and Params().get_bool("BlendedACC")
   except Exception:
     return True  # 27jwong's behaviour
 
@@ -568,27 +559,18 @@ def openpilot_long_share(cp, cs, cc, blend_coeff: float, blended: bool):
   """openpilot's share of the gas/brake command: 0 = MRCC, 1 = openpilot, None = nobody (cruise off)."""
   if not cc.longActive or getattr(cs, "stock_cruise", False):  # stock MRCC by gesture: the radar's message, untouched
     return 0.0 if cs.acc["ACC_ENABLED"] else None  # stock passthrough: MRCC mode, or engaged without openpilot long
-  if _mrcc_only_enabled():
+  if at_start()[MRCC_ONLY]:
     return 0.0
-  if _mrcc_sng_enabled():
+  if at_start()[MRCC_SNG]:
     return 1.0 if cs.out.standstill else 0.0  # MRCC drives; the comma owns only the hold and release at a stop
   if blended:
     return min(max(float(blend_coeff), 0.0), 1.0)
   return 1.0
 
 
-def _display_enabled_at_start() -> bool:
-  return bool(live_value(BRADLEY_DISPLAY, _display_default()))
-
-
-@cache
-def _display_default() -> bool:
-  return bool(load()[BRADLEY_DISPLAY])
-
-
 def report_long_owner(cp, cs, cc, blend_coeff: float, blended: bool) -> None:
   try:
-    if cp.carFingerprint != CAR.MAZDA_CX_30 or not _display_enabled_at_start():
+    if cp.carFingerprint != CAR.MAZDA_CX_30 or not _live(BRADLEY_DISPLAY):
       return
     share = openpilot_long_share(cp, cs, cc, blend_coeff, blended)
     value = "none" if share is None else f"{round(share * 10) / 10:.1f}"  # 0.1 steps: a crossfade is ~10 writes
@@ -627,34 +609,12 @@ DISTANCE_BARS = {4: 1, 3: 2, 2: 3, 1: 4}
 
 def blended_frogpilot_stop_enabled() -> bool:
   """Blended mode's standstill as mazda-frogpilot does it. Supports live sync via bradleysinkd."""
-  try:
-    return bool(live_value(BLENDED_FROGPILOT_STOP, _blended_frogpilot_stop_default()))
-  except Exception:
-    return False
-
-
-@cache
-def _blended_frogpilot_stop_default() -> bool:
-  try:
-    return bool(load()[BLENDED_FROGPILOT_STOP])
-  except Exception:
-    return False
+  return _live(BLENDED_FROGPILOT_STOP)
 
 
 def stalk_experimental_enabled() -> bool:
   """Whether 4 bars demands experimental mode / openpilot long. Supports live sync via bradleysinkd."""
-  try:
-    return bool(live_value(STALK_EXPERIMENTAL, _stalk_experimental_default()))
-  except Exception:
-    return False
-
-
-@cache
-def _stalk_experimental_default() -> bool:
-  try:
-    return bool(load()[STALK_EXPERIMENTAL])
-  except Exception:
-    return False
+  return _live(STALK_EXPERIMENTAL)
 
 
 def personality_for_distance(setting) -> int | None:
@@ -671,18 +631,7 @@ STOCK_CRUISE_PATH = os.path.join("/dev/shm" if os.path.isdir("/dev/shm") else te
 
 
 def _stock_gesture_enabled() -> bool:
-  try:
-    return bool(live_value(STOCK_CRUISE_GESTURE, _stock_gesture_default()))
-  except Exception:
-    return False
-
-
-@cache
-def _stock_gesture_default() -> bool:
-  try:
-    return bool(load()[STOCK_CRUISE_GESTURE])
-  except Exception:
-    return False
+  return _live(STOCK_CRUISE_GESTURE)
 
 
 class StockCruiseGesture:

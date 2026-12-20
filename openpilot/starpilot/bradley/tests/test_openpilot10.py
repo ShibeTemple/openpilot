@@ -18,19 +18,14 @@ State = car.CarControl.Actuators.LongControlState
 @pytest.fixture(autouse=True)
 def settings_file(tmp_path, monkeypatch):
   monkeypatch.setattr(bradley, "settings_path", lambda: str(tmp_path / "bradley_menu.json"))
-  caches = (bradley._openpilot10_selected, bradley._frogpilot_pipeline_selected, bradley._op10_learning_selected,
-            bradley._selected_tune, bradley._op10_calm_tune_selected)
-  for cached in caches:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
   yield
-  for cached in caches:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 def select():
   bradley.save(bradley.OPENPILOT_10, True)
-  bradley._openpilot10_selected.cache_clear()
-  bradley._selected_tune.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 def cx30():
@@ -112,10 +107,10 @@ def test_a_tune_in_the_profile_brings_its_values_but_not_frogpilots_code():
   CP = cx30()
   assert bradley.openpilot10_active(CP) and CP.steerActuatorDelay == pytest.approx(0.5)
   bradley.save(bradley.LATERAL_PROFILE, bradley.ADVANCED_FROGPILOT)
-  bradley._frogpilot_pipeline_selected.cache_clear()
+  bradley.at_start.cache_clear()
   assert not bradley.advanced_frogpilot_active(cx30())  # upstream's steering code
   bradley.save(bradley.OPENPILOT_10, False)
-  bradley._frogpilot_pipeline_selected.cache_clear()
+  bradley.at_start.cache_clear()
   assert bradley.advanced_frogpilot_active(cx30())
 
 
@@ -162,7 +157,7 @@ def test_scarab_brings_the_whole_measured_tune():
   other = SimpleNamespace(carFingerprint="MAZDA_3_2019")
   assert bradley.fixed_lateral_delay(other) is None and not bradley.profile_calm_tune(other)
   bradley.save(bradley.LATERAL_PROFILE, bradley.OP10)
-  bradley._selected_tune.cache_clear()
+  bradley.at_start.cache_clear()
   assert bradley.fixed_lateral_delay(CP) is None and not bradley.openpilot10_calm_tune(CP)
 
 
@@ -222,7 +217,7 @@ def test_starpilots_controls_carry_no_profile_hooks():
 def test_steer_delay_published_as_upstream(mean, estimated, published):
   select()
   bradley.save(bradley.LATERAL_PROFILE, bradley.OP10)
-  bradley._selected_tune.cache_clear()
+  bradley.at_start.cache_clear()
   status = log.LateralDelay.Status.estimated if estimated else log.LateralDelay.Status.unestimated
   learner = SimpleNamespace(block_avg=SimpleNamespace(get=lambda: (mean, 0, 0, 0)), get_status=lambda _: status,
                             initial_lag=0.535)
@@ -311,84 +306,97 @@ class Row:
                                        set_value=lambda *_: None, get_state=lambda: self.action_item.state,
                                        set_state=lambda state: setattr(self.action_item, "state", state),
                                        set_selected_button=lambda i: setattr(self.action_item, "selected_button", i))
+    self.visible = lambda: True
+
+  def set_visible(self, visible):
+    self.visible = visible
 
 
-def test_menu_switch_and_selectors_agree(monkeypatch):
-  from openpilot.selfdrive.ui.layouts.settings import bradley as menu
-
-  monkeypatch.setattr(menu, "toggle_item", lambda t, d, state, **kw: Row(t, initial_state=state, **kw))
-  monkeypatch.setattr(menu, "multiple_button_item", Row)
-  monkeypatch.setattr(menu, "button_item", Row)
-  for name in ("status_item", "_GuideHeader", "LearnedTuneView"):
-    monkeypatch.setattr(menu, name, lambda: Row(""))
-  monkeypatch.setattr(menu, "_request_restart", lambda: None)
-  monkeypatch.setattr(menu, "_openpilot10_switch", None)
-
-  by_title = {row.title: row for row in menu.bradley_menu_items()}
-  switch, mode, lateral = (by_title[t] for t in ("openpilot 1.0 Profile", "Longitudinal Control", "Lateral Tune"))
-  dm = by_title["Driver Monitoring"]
-  switch.callback(True)
-  assert bradley.load()[bradley.OPENPILOT_10]
-  tunes, policies = [key for key, _ in menu.LATERAL_PROFILES], [key for key, _ in menu.DM_POLICIES]
-  assert mode.action_item.selected_button == 1  # openpilot
-  assert lateral.action_item.selected_button == tunes.index(bradley.SCARAB)
-  assert dm.action_item.selected_button == policies.index(bradley.DM_OP10)
-  lateral.callback(tunes.index(bradley.JWONG))
-  dm.callback(policies.index(bradley.DM_RELAXED))
-  assert bradley.load()[bradley.OPENPILOT_10] and switch.action_item.get_state()  # still on
+TUNES, DM = "Steering Tune", "Driver Monitoring"
 
 
 def menu_rows(monkeypatch):
   from openpilot.selfdrive.ui.layouts.settings import bradley as menu
+  saved = {"BlendedACC": False}
+  params = SimpleNamespace(get_bool=saved.get, put_bool=lambda k, v, block=False: saved.update({k: v}))
+  monkeypatch.setattr(menu, "Params", lambda: params)
   monkeypatch.setattr(menu, "toggle_item", lambda t, d, state, **kw: Row(t, d, initial_state=state, **kw))
   monkeypatch.setattr(menu, "multiple_button_item", Row)
-  monkeypatch.setattr(menu, "button_item", Row)
-  for name in ("status_item", "_GuideHeader", "LearnedTuneView"):
+  monkeypatch.setattr(menu, "button_item", lambda t, text, d, **kw: Row(t, d, **kw))
+  for name in ("status_item", "scarab_item", "_GuideHeader", "LearnedTuneView"):
     monkeypatch.setattr(menu, name, lambda: Row(""))
   monkeypatch.setattr(menu, "_request_restart", lambda: None)
-  monkeypatch.setattr(menu, "_openpilot10_switch", None)
-  monkeypatch.setitem(menu._op10_cache, "t", -10.0)
+  monkeypatch.setattr(menu, "_open_groups", set())
   return menu, {row.title: row for row in menu.bradley_menu_items()}
+
+
+def choose(menu, row, options, value):
+  row.callback([key for key, _ in options].index(value))
+
+
+def chosen(row, options):
+  return [key for key, _ in options][row.action_item.selected_button]
+
+
+def test_menu_mode_moves_tune_and_monitoring_and_puts_them_back(monkeypatch):
+  bradley.save(bradley.CLOSE_FOLLOW, True)
+  menu, rows = menu_rows(monkeypatch)
+  mode, tune, dm, follow = rows["Driving Mode"], rows[TUNES], rows[DM], rows["Low-Speed Close Follow"]
+  for value in bradley.DRIVE_MODES[1:]:
+    choose(menu, mode, menu.MODES, value)
+    assert chosen(mode, menu.MODES) == value and not bradley.load()[bradley.OPENPILOT_10]
+  choose(menu, mode, menu.MODES, bradley.MODE_OP10)
+  assert bradley.load()[bradley.OPENPILOT_10]
+  assert (chosen(tune, menu.LATERAL_PROFILES), chosen(dm, menu.DM_POLICIES)) == (bradley.SCARAB, bradley.DM_OP10)
+  choose(menu, dm, menu.DM_POLICIES, bradley.DM_RELAXED)
+  assert chosen(mode, menu.MODES) == bradley.MODE_OP10
+  choose(menu, mode, menu.MODES, bradley.MODE_BLENDED)
+  # the tune comes back, the monitoring picked meanwhile stays, and what OP 1.0 masked is shown as saved
+  assert (chosen(tune, menu.LATERAL_PROFILES), chosen(dm, menu.DM_POLICIES)) == (bradley.ADVANCED_FROGPILOT, bradley.DM_RELAXED)
+  assert follow.action_item.state and bradley.load()[bradley.CLOSE_FOLLOW]
+
+
+def test_menu_reaches_every_setting_and_hides_only_what_does_nothing(monkeypatch):
+  from openpilot.starpilot.bradley import applied
+  menu, rows = menu_rows(monkeypatch)
+  grouped = [key for _, _, _, keys in menu.GROUPS for key in keys]
+  front = {bradley.LATERAL_PROFILE, bradley.DRIVER_MONITORING, *applied.MODE_KEYS}
+  assert sorted(grouped) == sorted(set(bradley.DEFAULTS) - front - {bradley.GHOST_MODE})  # Ghost Mode is under Network
+  assert set(menu.DESCRIPTIONS) == set(grouped)
+  assert not any(rows[applied.NAMES[key]].visible() for key in grouped)  # folded at first
+  for title, _, _, _ in menu.GROUPS:
+    rows[title].callback()
+  for mode in bradley.DRIVE_MODES:
+    choose(menu, rows["Driving Mode"], menu.MODES, mode)
+    choose(menu, rows[TUNES], menu.LATERAL_PROFILES, bradley.MORETORE)
+    for key in grouped:
+      assert rows[applied.NAMES[key]].visible() == (mode in bradley.SETTING_MODES.get(key, bradley.DRIVE_MODES))
+  choose(menu, rows["Driving Mode"], menu.MODES, bradley.MODE_OP10)
+  choose(menu, rows[TUNES], menu.LATERAL_PROFILES, bradley.OP10)
+  assert rows["Calm Steering"].visible()
+  choose(menu, rows[TUNES], menu.LATERAL_PROFILES, bradley.SCARAB)
+  assert not rows["Calm Steering"].visible() and "Calm Steering" in rows[menu.STEERING].description()
 
 
 def test_menu_marks_what_makes_openpilot10_drive_differently(monkeypatch):
   menu, rows = menu_rows(monkeypatch)
-  switch, lateral, dm = rows["openpilot 1.0 Profile"], rows["Lateral Tune"], rows["Driver Monitoring"]
-  tire, stop, follow = rows["27jwong Tire Speed Correction"], rows["Blended Stop & Go: mazda-frogpilot"], \
-    rows["Follow Distance from the Car"]
-  assert "openpilot 1.0:</b>" not in lateral.description()  # off: no notes at all
-  switch.callback(True)
-  assert [r.title_now() for r in (lateral, dm, tire)] == ["Lateral Tune *", "Driver Monitoring", "27jwong Tire Speed Correction"]
-  assert "Now differs from openpilot 1.0:</b> Lateral Tune." in switch.description()
-  assert "fixed at 0.36 s" in lateral.description()
-  tunes, policies = [k for k, _ in menu.LATERAL_PROFILES], [k for k, _ in menu.DM_POLICIES]
-  lateral.callback(tunes.index(bradley.CLAUDE))
-  dm.callback(policies.index(bradley.DM_RELAXED))
+  mode, tune, dm, tire, learning = (rows[t] for t in ("Driving Mode", TUNES, DM, "27jwong Tire Speed Correction", "Learned Friction"))
   tire.callback(True)
-  assert [r.title_now() for r in (lateral, dm, tire)] == \
-    ["Lateral Tune *", "Driver Monitoring *", "27jwong Tire Speed Correction *"]
-  text = lateral.description()
-  assert text.startswith("<b>* Differs from openpilot 1.0:</b>")
-  assert "steer delay 0.335 instead of 0.37" in text and "steer ratio starting at 18.5" in text
-  assert "FrogPilot steering code does not run" in text
-  assert "Now differs from openpilot 1.0:</b> Lateral Tune, Driver Monitoring, 27jwong Tire Speed Correction" in \
-    switch.description()
-  for row in (stop, follow):  # in OP 1.0 these change nothing upstream would not do
-    assert not row.title_now().endswith("*") and row.description().startswith("<b>With openpilot 1.0:</b>")
-  assert "Safe to leave on" in stop.description() and "1.45 s" in follow.description()
-  switch.callback(False)
-  assert not lateral.title_now().endswith("*") and "openpilot 1.0:</b>" not in dm.description()
-
-
-def test_every_menu_setting_has_an_openpilot10_note():
-  bradley.save(bradley.OPENPILOT_10, True)
-  notes = bradley.openpilot10_notes(bradley.load())
-  from openpilot.selfdrive.ui.layouts.settings import bradley as menu
-  assert set(menu.OP10_ROW_NAMES) <= set(notes)
-  # of the switch's own choices only Scarab, the tune measured for this model, departs from openpilot 1.0
-  assert [key for key, (differs, _) in notes.items() if differs] == [bradley.LATERAL_PROFILE]
-  bradley.save(bradley.LATERAL_PROFILE, bradley.OP10)
-  assert not any(differs for differs, _ in bradley.openpilot10_notes(bradley.load()).values())
+  assert "openpilot 1.0:</b>" not in tire.description() and not tire.title_now().endswith("*")
+  choose(menu, mode, menu.MODES, bradley.MODE_OP10)
+  tire.callback(False)
+  assert [r.title_now().endswith("*") for r in (tune, dm, tire, learning)] == [True, False, False, False]
+  assert "fixed at 0.36 s" in tune.description() and mode.description().endswith("openpilot 1.0:</b> Steering Tune.")
+  choose(menu, tune, menu.LATERAL_PROFILES, bradley.CLAUDE)
+  choose(menu, dm, menu.DM_POLICIES, bradley.DM_RELAXED)
+  learning.callback(True)
+  text = tune.description()
+  assert text.startswith("<b>* Differs from openpilot 1.0:</b>") and "steer delay 0.335 instead of 0.37" in text
+  assert "steer ratio starting at 18.5" in text and "FrogPilot steering code does not run" in text
+  assert "instead of the tune's 0.33" in learning.description()
+  assert mode.description().endswith("Steering Tune, Learned Friction, Driver Monitoring.")
+  choose(menu, tune, menu.LATERAL_PROFILES, bradley.OP10)
+  assert not tune.title_now().endswith("*")
 
 
 def test_menu_comparison_table_rows_match_their_columns():
@@ -458,7 +466,7 @@ def test_learning_mode_unlocks_friction_only_with_the_profile_on(monkeypatch):
   bradley.save(bradley.OP10_LEARNING, True)
   assert bradley.openpilot10_learning(cx30())
   bradley.save(bradley.OPENPILOT_10, False)
-  bradley._openpilot10_selected.cache_clear()
+  bradley.at_start.cache_clear()
   assert not bradley.openpilot10_learning(cx30())  # no effect with the profile off
 
   CP = cx30()
@@ -471,13 +479,3 @@ def test_learning_mode_unlocks_friction_only_with_the_profile_on(monkeypatch):
   values = {"delay": 0.57, "delay_learned": False, "friction": 0.203, "laf": 1.45, "torque_learned": True}
   friction = {b["label"]: b for b in column.bubbles(values, None, bradley.OP10, on)}["FRICTION"]
   assert friction["value"] == "0.203" and friction["detail"] != "fixed in OP 1.0"
-
-
-def test_learning_mode_is_marked_as_a_departure(monkeypatch):
-  menu, rows = menu_rows(monkeypatch)
-  switch, learning = rows["openpilot 1.0 Profile"], rows["openpilot 1.0 Learning Mode"]
-  switch.callback(True)
-  assert learning.title_now() == "openpilot 1.0 Learning Mode" and "Steer delay is learned either way" in learning.description()
-  learning.callback(True)
-  assert bradley.load()[bradley.OP10_LEARNING] and learning.title_now() == "openpilot 1.0 Learning Mode *"
-  assert "instead of the tune's 0.33" in learning.description() and "openpilot 1.0 Learning Mode" in switch.description()

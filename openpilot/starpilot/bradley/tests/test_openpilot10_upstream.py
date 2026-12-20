@@ -22,19 +22,14 @@ UPSTREAM = "64dce15d2592b306701995c1ab32ed09e2802be0"
 @pytest.fixture(autouse=True)
 def settings_file(tmp_path, monkeypatch):
   monkeypatch.setattr(bradley, "settings_path", lambda: str(tmp_path / "bradley_menu.json"))
-  caches = (bradley._openpilot10_selected, bradley._frogpilot_pipeline_selected, bradley._op10_learning_selected,
-            bradley._selected_tune, bradley._op10_calm_tune_selected)
-  for cached in caches:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
   yield
-  for cached in caches:
-    cached.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 def select(on=True):
   bradley.save(bradley.OPENPILOT_10, on)
-  bradley._openpilot10_selected.cache_clear()
-  bradley._selected_tune.cache_clear()
+  bradley.at_start.cache_clear()
 
 
 def cx30():
