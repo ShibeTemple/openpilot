@@ -78,6 +78,8 @@ class LatControlTorque(LatControl):
       if chronos_torque_supported(CP):
         self.chronos_response = ChronosTorqueResponse(self.dt)
     self.update_limits()
+    from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
+    self.bradley_frogpilot = bradley_frogpilot.create(self, CP, dt)  # Bradley's menu: Advanced FrogPilot controller
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
     self.lat_accel_request_buffer = deque([0.0] * self.lat_accel_request_buffer_len, maxlen=self.lat_accel_request_buffer_len)
@@ -128,6 +130,8 @@ class LatControlTorque(LatControl):
     return friction
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
+    if self.bradley_frogpilot is not None:  # Bradley's menu: Advanced FrogPilot replaces the whole torque path
+      return self.bradley_frogpilot.update(active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay)
     self.flm_surface = self.flm_source.sample(active=active, speed=CS.vEgo)
     if self.manual_flm_effects is not None:
       self.manual_flm_effects.begin_frame()
@@ -190,7 +194,8 @@ class LatControlTorque(LatControl):
       limited=steer_limited_by_safety or curvature_limited,
       curvature_limited=curvature_limited,
     )
-    selected_friction = self.friction(error + JERK_GAIN * desired_lateral_jerk, lateral_accel_deadzone, threshold, CS, setpoint)
+    friction_input = error + JERK_GAIN * desired_lateral_jerk
+    selected_friction = self.friction(friction_input, lateral_accel_deadzone, threshold, CS, setpoint)
     ff += auto_stages.apply_selected_friction(
       self, CS, setpoint, float(selected_friction), active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited
     )

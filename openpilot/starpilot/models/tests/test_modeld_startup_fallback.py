@@ -164,7 +164,7 @@ def test_observed_availability_and_big_eligibility(monkeypatch, present, cable, 
   params = Mock()
   env: dict = {"chestnut_present": Mock(return_value=present), "cable_connected": Mock(return_value=cable), "usb_host_connected": Mock(return_value=False),
          "chestnut_compiled": Mock(return_value=compiled), "Params": lambda: params,
-         "jetlink_adapter": SimpleNamespace(link_on=lambda: link)}
+         "jetlink_adapter": SimpleNamespace(link_on=lambda: link), "openpilot10": False}
   execute(body[start:end], env)
   available = present or (cable and not link)
   manager.resolve_runtime.assert_called_once_with(chestnut_available=available, randomize=True)
@@ -238,7 +238,7 @@ def test_big_worker_waits_before_load_and_failure_requests_fresh_small_process(c
          "CP": SimpleNamespace(brand="mock"), "demo": False,
          "wait_for_chestnut_power": lambda CP, timeout: events.append("power"),
          "jetlink_adapter": SimpleNamespace(hooks=lambda: hooks, coherent_warp=lambda: None), "drop_chestnut": Mock(),
-         "release_compile_pool": Mock(), "gc": Mock()}
+         "release_compile_pool": Mock(), "gc": Mock(), "openpilot10": False}
   if laboratory:
     from openpilot.starpilot.models.laboratory_runner import LaboratoryPair
     pair = object.__new__(LaboratoryPair)
@@ -354,6 +354,26 @@ def test_native_ui_keeps_loading_during_enumeration_then_reports_failure(previou
   assert ui.chestnut_state is states.ACTIVE
 
 
+def test_openpilot10_profile_drives_its_own_selection_and_never_probes_a_chestnut(monkeypatch):
+  from types import ModuleType
+  import sys
+  manager = ModuleType("openpilot.starpilot.models.manager")
+  manager.ROOT = Path("/test-models")
+  manager.resolve_runtime = Mock(side_effect=AssertionError("StarPilot's model choice used"))
+  manager.requested_runtime_id = Mock(side_effect=AssertionError("StarPilot's model choice used"))
+  manager.resolve_openpilot10_runtime = Mock(return_value=SimpleNamespace(small_id="scarab", allow_big=False, big_path=None))
+  monkeypatch.setitem(sys.modules, manager.__name__, manager)
+  body = main_body()
+  start = next(i for i, node in enumerate(body) if isinstance(node, ast.ImportFrom) and node.module == manager.__name__)
+  end = next(i for i, node in enumerate(body) if ast.unparse(node) == "gc.disable()")
+  forbidden = Mock(side_effect=AssertionError("chestnut probed"))
+  env: dict = {"chestnut_present": forbidden, "cable_connected": forbidden, "usb_host_connected": forbidden,
+               "Params": Mock, "os": SimpleNamespace(getenv=lambda key: None), "openpilot10": True,
+               "jetlink_adapter": SimpleNamespace(link_on=forbidden)}
+  execute(body[start:end], env)
+  assert env["requested_model_id"] == "scarab" and env["CHESTNUT"] is False and env["laboratory_request"] is None
+
+
 def test_recovery_child_resolves_small_without_randomizer_or_amd(monkeypatch):
   from types import ModuleType
   import sys
@@ -368,7 +388,7 @@ def test_recovery_child_resolves_small_without_randomizer_or_amd(monkeypatch):
   params = Mock()
   env: dict = {"chestnut_present": lambda: True, "cable_connected": lambda: True,
          "chestnut_compiled": Mock(side_effect=AssertionError("Big compiled probe forbidden")),
-         "Params": lambda: params, "os": SimpleNamespace(getenv=lambda key: "1")}
+         "Params": lambda: params, "os": SimpleNamespace(getenv=lambda key: "1"), "openpilot10": False}
   execute(body[start:end], env)
   manager.resolve_runtime.assert_called_once_with(chestnut_available=False, randomize=False)
   manager.requested_runtime_id.assert_called_once_with(True)

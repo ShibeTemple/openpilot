@@ -581,6 +581,10 @@ class Controls:
     # accel PID loop
     publish_takeoff_state = getattr(self.LoC, 'takeoff_starting', False)
     longitudinal_context = self.longitudinal_inputs.context(CC.longActive)
+    if CC.longActive and self.sm.valid['carOutput'] and self.sm.alive['carOutput']:
+      # What the car was really sent: lets a vehicle policy see another system driving the pedals (CX-30 MRCC)
+      from dataclasses import replace as _replace
+      longitudinal_context = _replace(longitudinal_context, sent_accel=float(self.sm['carOutput'].actuatorsOutput.accel))
     pid_accel_limits = self.CI.get_pid_accel_limits(
       self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS, faster_takeoffs=longitudinal_context.faster_takeoffs)
     from opendbc.car.tesla.preap.pedal_profile import accel_limits as preap_pedal_limits
@@ -757,6 +761,13 @@ class Controls:
         self.desired_curvature = guarded
         curvature_limited = True
       self.lane_centering_applied = self.desired_curvature - baseline_curvature
+    from openpilot.starpilot.lateral.bradley_frogpilot import controlsd_curvature  # Bradley's menu
+    self.desired_curvature, curvature_limited = controlsd_curvature(self, CS, CC, model_v2, lp, previous_curvature, curvature_limited)  # Bradley's menu
+    from openpilot.starpilot.car.subaru.smoothing import seconds as subaru_smooth_seconds, control_maximum
+
+    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) + kona_tau
+    if getattr(self, "volkswagen_smoothing", None) is not None:
+      lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
     actuators.curvature = self.desired_curvature
     if cycle_timing is not None:
       cycle_timing.mark()
@@ -1116,6 +1127,10 @@ class Controls:
 
 
 def main():
+  from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
+  if openpilot10_selected(Params()):  # Bradley's menu: the openpilot 1.0 profile runs upstream's controls loop instead
+    from openpilot.starpilot.bradley.openpilot10.controlsd import main as openpilot10_main
+    return openpilot10_main()
   config_realtime_process(4, Priority.CTRL_HIGH)
   controls = Controls()
   if HARDWARE.get_device_type() in ("tici", "tizi", "mici"):

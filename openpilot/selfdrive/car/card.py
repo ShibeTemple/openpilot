@@ -109,6 +109,7 @@ class Car:
   aol_process_fault_context = None
   curve_replay = False
   car_params_published = False
+  mazda_lead_passthrough = False
 
   def __init__(self, CI=None, RI: RadarInterfaceBase | None = None, startup_owner=None) -> None:
     prewarm_cache_contracts(("CarParamsCache", "CarParamsPersistent", "CarParamsPrevRoute"))
@@ -467,6 +468,18 @@ class Car:
     self.slc_match_on_engage = self.slc_transport_available and self.read_slc_match_on_engage()
     self.slc_source_floor_ns = 0
 
+    # Mazda openpilot long (GEN2 blended ACC) runs its own filtering over the raw lead and
+    # hands over at the resolved experimental mode, so card passes radarState's leadOne and
+    # selfdriveState's experimentalMode to CarState, and opendbc stays free of messaging
+    self.mazda_lead_passthrough = self.CP.brand == "mazda" and self.CP.openpilotLongitudinalControl
+    mazda_services = [s for s in ('radarState', 'selfdriveState') if s not in subscribed_services]
+    if self.mazda_lead_passthrough and mazda_services:
+      subscribed_services.extend(mazda_services)
+      self.sm = messaging.SubMaster(subscribed_services,
+                                    ignore_alive=[*self.sm.ignore_alive, *mazda_services],
+                                    ignore_avg_freq=[*self.sm.ignore_average_freq, *mazda_services],
+                                    ignore_valid=[*self.sm.ignore_valid, *mazda_services])
+
     if not self.ioniq6_previous_cp_saved:
       self.save_previous_car_params()
 
@@ -479,6 +492,8 @@ class Car:
       self.RI, self.CP, cp_bytes, startup_preferences.tesla_preap_radar)
     from openpilot.starpilot.car.subaru.smoothing import install as install_subaru_smoothing
     install_subaru_smoothing(self.CP, cp_bytes, startup_preferences.subaru_smoothing, self.params)
+    from openpilot.starpilot.bradley import drive_start as bradley_drive_start  # Bradley's menu
+    bradley_drive_start(self.params, self.CP.carFingerprint)  # Bradley's menu: this tune's learned values; settings in effect
     self.params.put("CarParams", cp_bytes, block=True)
     put_cache(self.params, "CarParamsCache", self.CP)
     put_cache(self.params, "CarParamsPersistent", self.CP)
@@ -1247,6 +1262,8 @@ class Car:
     if self.CP.brand == 'mazda':
       from openpilot.starpilot.car.mazda.dashboard import compose
       companion = compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))
+      from openpilot.starpilot.bradley.follow_distance import sync as bradley_follow_sync  # Bradley's menu
+      bradley_follow_sync(self, self.CP, self.CI.CS)  # Bradley's menu: personality follows the car's distance bars
     elif self.CP.brand == 'hyundai':
       from openpilot.starpilot.car.hyundai.dashboard import compose as hyundai_compose
       companion = hyundai_compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))
@@ -1918,6 +1935,8 @@ class Car:
         self.CI.CC.experimental_mode = (self.sm.valid["selfdriveState"] and self.sm.alive["selfdriveState"] and
                                         state_ns > 0 and 0 <= now_nanos - state_ns < 250_000_000 and
                                         self.sm["selfdriveState"].experimentalMode)
+      if self.mazda_lead_passthrough:
+        self._update_openpilot_lead_state()
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:
@@ -1939,6 +1958,15 @@ class Car:
           self._clear_learning_evidence()
 
       self.CC_prev = CC
+
+  def _update_openpilot_lead_state(self) -> None:
+    lead = self.sm['radarState'].leadOne
+
+    # Unfiltered lead, for brands that run their own filtering over it (Mazda GEN2 blended ACC)
+    self.CI.CS.openpilot_lead_status = bool(lead.present)
+    self.CI.CS.openpilot_lead_d_rel = float(lead.dRel)
+    self.CI.CS.openpilot_lead_v_rel = float(lead.vRel)
+    self.CI.CS.openpilot_experimental_mode = bool(self.sm['selfdriveState'].experimentalMode)
 
   def step(self):
     if self.CP.brand == 'ford' and self.aol_card_intent is not None:

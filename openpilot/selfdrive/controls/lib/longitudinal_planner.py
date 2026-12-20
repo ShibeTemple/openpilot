@@ -38,6 +38,7 @@ from openpilot.starpilot.conditional_mode.ui_action import current_authority, fr
 from openpilot.starpilot.longitudinal.throttle_gate import ModelThrottleGate
 from openpilot.starpilot.longitudinal.ioniq6_start import eligible as ioniq6_long_eligible
 from openpilot.starpilot.longitudinal.lane_change_gap import LaneChangeGap, project as project_lane_gap
+from openpilot.starpilot.longitudinal.bradley_close_follow import close_follow_for, holds_gap_open
 from openpilot.starpilot.longitudinal.experimental_release import ConditionalHandoff, ExperimentalRelease, project as project_release
 from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
@@ -50,6 +51,7 @@ from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_own
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, project as project_approach
+from openpilot.starpilot.longitudinal.learned_delay import get_accel_from_plan_split
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -169,6 +171,9 @@ class LongitudinalPlanner:
     self.lane_change_gap = LaneChangeGap()
     self.experimental_release = ExperimentalRelease()
     self.lead_approach = LeadApproach(dt, CP.longitudinalActuatorDelay)
+    # lookaheads for requests the powertrain meets and ones that need the brakes (plannerd sets them
+    # from longlagd's learned split); both are the car's delay until then
+    self.gas_delay = self.brake_delay = float(CP.longitudinalActuatorDelay)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -198,6 +203,12 @@ class LongitudinalPlanner:
     self.vision_stop_buffer = vision_stop_owner(CP)
     self.ford_stop_approach = ford_stop_owner(CP, STOP_DISTANCE - .5) or vw_stop_owner(CP, STOP_DISTANCE - .5)
     self.preap_adaptive = preap_adaptive_owner(CP)
+    self.close_follow = close_follow_for(CP, dt)  # Bradley's menu: Low-Speed Close Follow
+
+  def set_long_delays(self, gas_delay: float, brake_delay: float):
+    self.gas_delay, self.brake_delay = float(gas_delay), float(brake_delay)
+    # lead reaction time is about how soon braking takes hold
+    self.lead_approach.actuator_delay = self.brake_delay
 
   def update(self, sm, *, cruise_ceiling: CruiseCeiling | None = None,
              profile_tuning: ProfileTuning | None = None, curve_ceiling: CurveCeiling | None = None,
@@ -346,7 +357,10 @@ class LongitudinalPlanner:
                     (self.last_profile.follow_seconds if self.last_profile is not None else None),
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
                     extra_stopped_gap_m=(selected_profiles.extra_stopped_gap_m if profile_eligible and selected_profiles is not None else 0.0),
-                    stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history))
+                    stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history),
+                    close_follow=self.close_follow if self.close_follow is not None and not reset_state else None)
+    if self.close_follow is not None and reset_state:
+      self.close_follow.reset()
 
     # MPC has selected the actual follow time for this model cycle. Its solve
     # does not use the Curve cruise cap, so a provider may now evaluate the
@@ -403,13 +417,20 @@ class LongitudinalPlanner:
     # Save starting point for next iteration
     a_prev = self.output_a_target
 
-    action_delay = self.CP.longitudinalActuatorDelay if self.action_delay_override is None else self.action_delay_override
-    action_t = action_delay + DT_MDL
-    output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
-                                              action_t=action_t)
-    output_should_stop_mpc = forecast_should_stop(
-      self.CP, self.v_desired_trajectory, CONTROL_N_T_IDX, action_t,
-      fallback=should_stop(v_ego, output_a_target_mpc, self.stop_speed))
+    def accel_from_delay(delay):
+      action_t_local = delay + DT_MDL
+      a_target = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
+                                     action_t=action_t_local)
+      return a_target, forecast_should_stop(self.CP, self.v_desired_trajectory, CONTROL_N_T_IDX, action_t_local,
+                                            fallback=should_stop(v_ego, a_target, self.stop_speed))
+    if self.action_delay_override is not None:
+      action_t = self.action_delay_override + DT_MDL
+      output_a_target_mpc, output_should_stop_mpc = accel_from_delay(self.action_delay_override)
+    else:
+      output_a_target_mpc, output_should_stop_mpc = get_accel_from_plan_split(accel_from_delay, v_ego,
+                                                                              self.gas_delay, self.brake_delay)
+      # Single lookahead for checks further down (force-stop braking is about braking).
+      action_t = self.brake_delay + DT_MDL
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
     if (self.force_stop_plan.resume_override and not self.force_stop_plan.forcing and
@@ -663,7 +684,12 @@ class LongitudinalPlanner:
                                             self.force_stop_plan.model_approach_age_s, self.dt)
       candidates.append((stop_target, LongitudinalPlanSource.cruise, False))
     if sm['selfdriveState'].experimentalMode:
-      candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
+      if self.close_follow is not None and holds_gap_open(
+          sm['radarState'].leadOne, v_ego, float(self.mpc.params[0, 4]), output_a_target_e2e, output_should_stop_e2e,
+          output_a_target_mpc, STOP_DISTANCE):
+        pass  # Bradley's menu: the model's slower pace doesn't hold a gap open behind a moving car; the planner's does
+      else:
+        candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
 
     mpc_source = self.mpc.source
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])

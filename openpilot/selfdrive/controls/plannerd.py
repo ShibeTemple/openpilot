@@ -23,12 +23,14 @@ from openpilot.starpilot.longitudinal.encouragement import NudgePreferences
 from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
 from openpilot.starpilot.longitudinal.stop_resume import collect_resume
 from openpilot.starpilot.longitudinal.lead_approach_runtime import LeadApproachPreferences
+from openpilot.starpilot.longitudinal.learned_delay import LearnedDelayHost
 from openpilot.starpilot.curve_speed.host import CurveHost
 from openpilot.starpilot.curve_speed.runtime import DriverEvent as CurveDriverEvent
 from openpilot.starpilot.curve_speed.preferences import PreferenceHost as CurvePreferenceHost
 from openpilot.starpilot.curve_speed.status import StatusPublisher as CurveStatusPublisher
 from openpilot.starpilot.model_geometry import road_curvature
 from openpilot.starpilot.conditional_mode.planner_host import ConditionalPlannerHost
+from openpilot.starpilot.car.mazda.dashboard import stalk_experimental as mazda_stalk_experimental
 from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner
 from openpilot.starpilot.conditional_mode.policy import ModeChoice, Reason
 from openpilot.starpilot.conditional_mode.projection import ConditionalOwnerContext, ObservedBool
@@ -348,6 +350,7 @@ def starpilot_main():
   downhill_available = CP.openpilotLongitudinalControl and not (CP.passive or CP.dashcamOnly or CP.notCar)
   longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP),
                                              navigation_slowdown_percent=navigation_slowdown_percent)
+  learned_delay = LearnedDelayHost(params, CP)
   downhill_request_ns = -1_000_000_000
   if downhill_available and 'REPLAY' in os.environ:
     longitudinal_planner.downhill_surplus_mps = read_surplus(params)
@@ -407,7 +410,9 @@ def starpilot_main():
   if conditional_host is not None:
     subscribed_services.append('starpilotRadarState')
   optional_slc = slc_lifecycle.source_services() if slc_available else []
-  if force_stop_owner is not None or drive_mode_capable(CP):
+  # Mazda GEN2 also carries its distance-stalk experimental demand here for the conditional host.
+  if ((force_stop_owner is not None or drive_mode_capable(CP) or
+       conditional_host is not None and CP.brand == 'mazda') and 'starpilotCarState' not in optional_slc):
     optional_slc.append('starpilotCarState')
   if force_stop_owner is not None and 'slcVisionObservation' not in optional_slc:
     optional_slc.append('slcVisionObservation')
@@ -434,6 +439,8 @@ def starpilot_main():
         if downhill_available and not 0 <= settings_now_ns - downhill_request_ns < 1_000_000_000:
           downhill_request_ns = settings_now_ns
           longitudinal_planner.downhill_surplus_mps = read_surplus(params)
+      # longlagd's saved gas/brake split, re-read every few seconds, also before the batch
+      longitudinal_planner.set_long_delays(*learned_delay.refresh(time.monotonic_ns()))
       sm.update()
       if sm.updated['modelV2']:
         # Only explicit replay uses the recorded model timeline. In a live host,
@@ -610,6 +617,8 @@ def starpilot_main():
               manual_event=current_manual_event(pending_conditional_events, conditional_now_ns,
                                                 int(sm.logMonoTime['carState'])),
               ui_event=current_ui_manual_event(pending_conditional_ui, conditional_now_ns),
+              manual=(mazda_stalk_experimental(sm, current_start_ns, conditional_now_ns)
+                      if CP.brand == 'mazda' else None),
             )
             planner_status = conditional_host.status.attach(
               planner_status, proposal, snapshot, now_ns=conditional_now_ns,

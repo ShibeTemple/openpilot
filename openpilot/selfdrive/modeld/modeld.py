@@ -359,12 +359,21 @@ def main(demo=False):
   receipt_owner = ModelReceiptOwner(report=lambda reason: cloudlog.warning("modeld load identity unavailable: %s", reason))
   receipt_owner.start()
 
+  # Bradley's menu: the openpilot 1.0 profile drives Scarab alone, with upstream's action timing and lane changes
+  from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
+  openpilot10 = not demo and openpilot10_selected(Params())
   from openpilot.starpilot.models.manager import resolve_runtime, requested_runtime_id
   # a Jetson, PC or phone on the port looks like a chestnut to cable_connected(): the cable counts with Jetlink off only
-  chestnut_available = chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected())
+  chestnut_available = not openpilot10 and (
+    chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected()))
   recovery_small_only = os.getenv("STARPILOT_MODELD_RECOVERY_SMALL_ONLY") == "1"
-  selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
-  requested_model_id = requested_runtime_id(chestnut_available)
+  if openpilot10:
+    from openpilot.starpilot.models.manager import resolve_openpilot10_runtime
+    selection = resolve_openpilot10_runtime()
+    requested_model_id = selection.small_id
+  else:
+    selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
+    requested_model_id = requested_runtime_id(chestnut_available)
   from openpilot.starpilot.models.laboratory import freeze_request
   from openpilot.starpilot.models.laboratory_runner import LaboratoryPair, load_laboratory_pair
   from openpilot.starpilot.models.runtime_bridge.runtime import bind_laboratory_request
@@ -424,6 +433,8 @@ def main(demo=False):
   subaru_smoothing = read_frozen(CP, params)
   kona_tau = kona_smoothing(CP)
   bolt_tau = bolt_smoothing(CP)
+  from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
+  frogpilot_lateral = bradley_frogpilot.modeld_active(CP)  # Bradley's menu: Advanced FrogPilot model action
 
   st = time.monotonic()
   cloudlog.warning("loading model")
@@ -517,7 +528,7 @@ def main(demo=False):
   HOOKS = jetlink_adapter.hooks()
   jetlink_model = None
   # before going realtime: the GPU thread it starts would inherit SCHED_FIFO 54 on core 7
-  if HOOKS.prepare(CHESTNUT or recovery_small_only):
+  if not openpilot10 and HOOKS.prepare(CHESTNUT or recovery_small_only):
     # the joining model drives as small_model until the big model is ready
     model = HOOKS.attach(model, small_model, vipc_client_main.width, vipc_client_main.height)
     jetlink_model = model if model is not small_model else None
@@ -569,7 +580,11 @@ def main(demo=False):
   runtime_lane_policy = session_policy(saved_lane_policy, auto_vehicle_capable)
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
-  DH = DesireHelper(runtime_lane_policy)
+  if openpilot10:
+    from openpilot.starpilot.bradley.openpilot10.desire_helper import UpstreamDesireHelper
+    DH = UpstreamDesireHelper()
+  else:
+    DH = DesireHelper(runtime_lane_policy)
   navigation_turn = TurnIntent(params, CP)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
@@ -624,6 +639,7 @@ def main(demo=False):
     volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)
     steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + steering_smoothing
+    lat_delay += bradley_frogpilot.LAT_SMOOTH_SECONDS if frogpilot_lateral else 0.0  # Bradley's menu
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
@@ -658,7 +674,7 @@ def main(demo=False):
     transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
     frame_delay = DT_MDL # compensate for time passed since the frame was captured: current_time - timestamp_eof is 50ms on average
     action_delay = DT_MDL / 2 # middle of the interval between model output (current state) and next frame (expected state)
-    lat_action_t = lat_delay + frame_delay + action_delay
+    lat_action_t = lat_delay + frame_delay + (0.0 if frogpilot_lateral else action_delay)  # Bradley's menu: FP is delay + DT_MDL
     long_action_t = long_delay + frame_delay + action_delay
     inputs: dict[str, np.ndarray] = {
       'desire_pulse': vec_desire,
@@ -666,7 +682,7 @@ def main(demo=False):
       'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
     }
 
-    if not sm['carControl'].latActive:
+    if not sm['carControl'].latActive and not frogpilot_lateral:  # Bradley's menu: FrogPilot keeps its previous action
       prev_action.desiredCurvature = sm['controlsState'].curvature
 
     if isinstance(model, (CatalogModelState, LaboratoryPair)) or model is jetlink_model:
@@ -733,6 +749,8 @@ def main(demo=False):
       else:
         action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       filter_action(action, prev_action, v_ego, steering_smoothing)
+      if frogpilot_lateral:  # Bradley's menu: FrogPilot's 0.1 s curvature smoothing
+        bradley_frogpilot.model_action(action, prev_action, v_ego, DT_MDL)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

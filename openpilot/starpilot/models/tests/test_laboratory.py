@@ -73,7 +73,8 @@ class LaboratoryTest(unittest.TestCase):
     rows = {row['value']: row for row in result['models']}
     self.assertEqual(set(rows), {row['id'] for row in self.manifest['models']})
     self.assertEqual(result['summary']['catalog'], len(self.manifest['models']))
-    published = sum(bool(row.get('artifact_sha256')) if row.get('uses_external_gpu') else True for row in self.manifest['models'])
+    published = sum(bool(row.get('artifact_sha256')) if row.get('uses_external_gpu')
+                    else row.get('id') != 'scarab' for row in self.manifest['models'])
     self.assertEqual(result['summary']['published'], published)
     self.assertFalse(result['runtimeSupported'])
     big = rows['cinquev3']
