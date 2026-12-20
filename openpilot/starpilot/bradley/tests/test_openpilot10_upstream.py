@@ -331,6 +331,20 @@ def test_lane_change_is_upstreams_nudge_and_never_automatic():
   assert DH.auto_status == "manualRequired"
 
 
+def test_upstream_desire_helper_has_everything_modeld_calls():
+  # modeld's loop calls these on whichever helper it built; a missing one crash-loops modeld ("Process Not Running")
+  import re
+  with open(f"{BASEDIR}/openpilot/selfdrive/modeld/modeld.py") as f:
+    modeld_src = f.read()
+  used = set(re.findall(r"\bDH\.(\w+)", modeld_src)) | {"policy", "lane_change_state"}
+  DH = UpstreamDesireHelper(object())
+  assert used and all(hasattr(DH, name) for name in used), used - {n for n in used if hasattr(DH, n)}
+  CS = car.CarState.new_message(vEgo=25.0, leftBlinker=True)
+  assert DH.waiting_for_lane(CS)
+  CS.vEgo = 5.0
+  assert not DH.waiting_for_lane(CS)
+
+
 def test_profile_drives_the_built_in_model_whatever_is_saved(monkeypatch, tmp_path):
   from openpilot.starpilot.bradley.openpilot10 import model_selection
   from openpilot.starpilot.models import manager

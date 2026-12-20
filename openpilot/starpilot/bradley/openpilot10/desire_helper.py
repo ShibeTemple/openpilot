@@ -92,6 +92,15 @@ class UpstreamDesireHelper(DesireHelper):
 
   def __init__(self, policy=None):
     super().__init__()
+    self.policy = policy  # modeld refreshes this each frame; upstream's lane changes ignore it
+
+  def waiting_for_lane(self, carstate):
+    """modeld asks every frame whether a lane change is pending, so a navigation turn waits for it. Without this
+    method modeld raised AttributeError on its first frame with the profile on, crash-looped, and engagement was
+    refused with "Process Not Running: modeld". Upstream's rule: one blinker at lane-change speed, before the nudge."""
+    return (carstate.vEgo >= LANE_CHANGE_SPEED_MIN and carstate.leftBlinker != carstate.rightBlinker and
+            (self.lane_change_state == LaneChangeState.preLaneChange or
+             (self.lane_change_state == LaneChangeState.off and not self.prev_one_blinker)))
 
   def update(self, carstate, lateral_active, lane_change_prob, **starpilot_inputs):
     super().update(carstate, lateral_active, lane_change_prob)
