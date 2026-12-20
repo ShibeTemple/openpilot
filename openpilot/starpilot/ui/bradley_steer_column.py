@@ -119,7 +119,12 @@ def bubbles(learned: dict, live: dict | None, profile: str, drive: dict | None =
   def fixed_bubble(label, baseline, fmt):
     return {"label": label, "value": f"{baseline:{fmt}}", "detail": fixed_detail, "color": rl.WHITE, "bar": None}
 
-  out = [learned_bubble("DELAY", learned.get("delay"), base_delay, ".2f", learned.get("delay_learned"))]
+  if base.get("fixed_delay") is not None:  # show the delay in use: the Developer "Actuator delay" setting can replace it
+    delay = learned.get("delay")
+    out = [{"label": "DELAY", "value": f"{base['fixed_delay'] if delay is None else delay:.2f}",
+            "detail": f"{bradley.PROFILE_LABELS[profile]} fixes {base['fixed_delay']:.2f}", "color": rl.WHITE, "bar": None}]
+  else:
+    out = [learned_bubble("DELAY", learned.get("delay"), base_delay, ".2f", learned.get("delay_learned"))]
   if not bradley.learned_torque_applied(run):  # the controller steers with the tune's values
     out += [fixed_bubble("FRICTION", base["friction"], ".3f"), fixed_bubble("LAT ACCEL", base["lat_accel_factor"], ".2f")]
   else:

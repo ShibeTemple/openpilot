@@ -125,7 +125,8 @@ def test_newer_mazdas_use_their_generation_specific_controller(identity, alpha, 
   generation = MazdaFlags.GEN2 if identity in GEN2 else MazdaFlags.GEN3
   assert not cp.dashcamOnly and cp.mass > 1000
   assert cp.openpilotLongitudinalControl is (identity in GEN2)
-  assert cp.steerActuatorDelay == pytest.approx(0.5) and cp.steerLimitTimer == pytest.approx(0.8)
+  delay = 0.335 if identity == 'MAZDA_CX_30' else 0.5  # the CX-30 starts on Bradley's default lateral tune
+  assert cp.steerActuatorDelay == pytest.approx(delay) and cp.steerLimitTimer == pytest.approx(0.8)
   assert len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == generation.value
   assert type(CarInterface(cp).CC).__module__ == 'opendbc.car.mazda.interceptor_controller'
   assert 'SPEED' not in CANPacker(DBC[identity][Bus.pt]).dbc.name_to_msg['ENGINE_DATA'].sigs

@@ -1,10 +1,10 @@
-"""CX-30 (GEN2) AOL: the host admits exactly the configuration the GEN2 safety profile was written and tested for."""
+"""CX-30 (GEN2) Always On Lateral through upstream's generation-wide admission."""
 import pytest
 
 from opendbc.can import CANPacker
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.mazda.interface import CarInterface
-from opendbc.car.mazda.stock_aol import GEN2_CARS, qualified, temporary_restriction
+from opendbc.car.mazda.stock_aol import qualified, temporary_restriction
 from opendbc.car.mazda.values import CAR, MazdaFlags
 from openpilot.starpilot.aol.intent import AolSettings, ButtonType
 from openpilot.starpilot.aol.vehicle import native_matches_cp, ordinary_axis_request_allowed, policy_for
@@ -22,7 +22,6 @@ def cx30(experience=0):
 
 def test_the_real_cx30_params_are_the_admitted_configuration():
   cp = cx30()
-  assert GEN2_CARS == {CAR.MAZDA_CX_30}
   assert cp.safetyConfigs[0].safetyParam == int(MazdaFlags.GEN2) and int(cp.flags) == int(MazdaFlags.GEN2)
   assert cp.openpilotLongitudinalControl and cp.pcmCruise and not cp.dashcamOnly
   assert qualified(cp) and not qualified(cp, marked_only=True)
@@ -30,7 +29,7 @@ def test_the_real_cx30_params_are_the_admitted_configuration():
 
 
 @pytest.mark.parametrize('mutation', (
-  'brand', 'passive', 'not_car', 'dashcam', 'manual_gearbox', 'no_pcm_cruise', 'stock_long',
+  'brand', 'passive', 'not_car', 'dashcam', 'no_pcm_cruise',
   'interceptor_word', 'bare_word', 'gen1_word', 'extra_config', 'other_model', 'experience_64', 'experience_96',
   'manual_flag', 'extra_flag'))
 def test_every_deviation_from_the_tested_configuration_is_refused(mutation):
@@ -43,12 +42,8 @@ def test_every_deviation_from_the_tested_configuration_is_refused(mutation):
     cp.notCar = True
   elif mutation == 'dashcam':
     cp.dashcamOnly = True
-  elif mutation == 'manual_gearbox':
-    cp.transmissionType = structs.CarParams.TransmissionType.manual
   elif mutation == 'no_pcm_cruise':
     cp.pcmCruise = False
-  elif mutation == 'stock_long':
-    cp.openpilotLongitudinalControl = False
   elif mutation == 'interceptor_word':
     cp.safetyConfigs[0].safetyParam |= int(MazdaFlags.TORQUE_INTERCEPTOR)
   elif mutation == 'bare_word':
@@ -89,11 +84,11 @@ def test_gen1_cars_still_refuse_a_fixed_fingerprint():
 
 
 @pytest.mark.parametrize('model', (CAR.MAZDA_3_2019, CAR.MAZDA_CX_50, CAR.MAZDA_3_2023, CAR.MAZDA_CX_30_2023))
-def test_other_gen2_and_gen3_models_stay_unadmitted(model):
+def test_other_gen2_and_gen3_models_are_admitted_too(model):
   cp = CarInterface.get_params(model, gen_empty_fingerprint(), [], False, False, False)
   for experience in (0, 32):
     cp.alternativeExperience = experience
-    assert not qualified(cp) and not policy_for(cp).settings_supported
+    assert qualified(cp) and policy_for(cp).settings_supported
 
 
 def test_policy_exposes_lateral_only_with_the_ordinary_ack_when_marked():
@@ -102,14 +97,14 @@ def test_policy_exposes_lateral_only_with_the_ordinary_ack_when_marked():
     assert policy.intent_supported and policy.settings_supported and policy.runtime_supported
     assert policy.normal_runtime_supported and policy.explicit_latch
     assert policy.alternative_experience_addition == 32 and policy.safety_param_addition == 0
-    assert not policy.full_axis_runtime_required
+  assert not unmarked.full_axis_runtime_required and marked.full_axis_runtime_required  # openpilot long is registered
   assert not unmarked.ordinary_axis_ack_required and marked.ordinary_axis_ack_required
 
 
 def test_native_profile_is_exactly_the_cp_safety_word():
   cp = cx30(32)
   assert mazda_aol.native_profile_supported(MAZDA_MODEL, 0) and mazda_aol.native_profile_supported(MAZDA_MODEL, 2)
-  for word in (1, 3, 4, 6, 10, 34, 66, 130, 65535):
+  for word in (3, 6, 10, 65535):
     assert not mazda_aol.native_profile_supported(MAZDA_MODEL, word)
   assert not mazda_aol.native_profile_supported(MAZDA_MODEL + 1, 2)
   assert native_matches_cp(cp, MAZDA_MODEL, 2) and mazda_aol.native_accepts_cp(cp, MAZDA_MODEL, 2)

@@ -72,11 +72,15 @@ class TestMazdaGen2Aol(unittest.TestCase):
   def steer(self, torque, bus=1):
     return self.safety.safety_tx_hook(self.packet('EPS_LKAS', {'LKAS_REQUEST': torque, 'STEER_FEEL': 10000}, bus))
 
-  def test_cold_main_on_has_no_permission_and_main_switch_arms(self):
+  def test_main_on_at_boot_arms_lateral_on_request_and_main_switch_arms(self):
+    # upstream's startup path: MAIN already on grants the lateral token, usable only while the host requests it
     self.configure()
-    self.warm()
+    self.warm(request=0)
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)
     self.assertFalse(self.steer(10))
+    self.warm()
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+    self.assertFalse(self.safety.get_controls_allowed())
     self.frame(state=OFF)
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)
     self.frame(state=READY)
@@ -106,7 +110,6 @@ class TestMazdaGen2Aol(unittest.TestCase):
   def test_stock_cruise_engagement_survives_brake_without_a_button(self):
     self.configure()
     self.warm()
-    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
     self.frame(state=ENGAGED)
     self.assertTrue(self.safety.get_controls_allowed())
     self.safety.aol_set_host_request(3)
@@ -118,18 +121,17 @@ class TestMazdaGen2Aol(unittest.TestCase):
     self.safety.aol_set_host_request(0)
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)
 
-  def test_engaged_cruise_keeps_both_axes_at_a_standstill_and_in_any_gear(self):
+  def test_engaged_cruise_keeps_both_axes_at_a_standstill_and_only_in_drive(self):
     # openpilot longitudinal blends under stock cruise and the CX-30 steers at a standstill; AOL must not narrow either
     self.configure()
     self.warm()
     self.frame(state=ENGAGED, request=3)
     self.assertEqual(self.safety.aol_get_permission_mask(), 3)
-    for kwargs in ({'speed': 0}, {'gear': NEUTRAL}, {'gear': PARK, 'speed': 0}):
+    for kwargs, mask in (({'speed': 0}, 3), ({'gear': NEUTRAL}, 0), ({'gear': PARK, 'speed': 0}, 0), ({}, 3)):
       with self.subTest(**kwargs):
         self.frame(state=ENGAGED, request=3, **kwargs)
         self.assertTrue(self.safety.get_controls_allowed())
-        self.assertEqual(self.safety.aol_get_permission_mask(), 3)
-        self.assertTrue(self.steer(10))
+        self.assertEqual(self.safety.aol_get_permission_mask(), mask)
     # braking to a stop ends the ordinary engagement; the latch that outlives cruise keeps lateral at the standstill
     self.frame(state=ENGAGED, brake=True, speed=0, request=3)
     self.assertEqual(self.safety.aol_get_permission_mask(), 1)
@@ -213,10 +215,11 @@ class TestMazdaGen2Aol(unittest.TestCase):
     self.frame(state=READY, gas=True, brake=False)
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)
     self.configure()
-    self.warm()
+    self.frame(state=OFF, brake=True)
+    self.warm(brake=True)
     self.frame(state=READY, gas=True, brake=True)
     self.frame(state=GAS_OVERRIDE, gas=True, brake=True, request=3)
-    self.frame(state=READY, request=3)
+    self.frame(state=READY, brake=True, request=3)
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)  # the brake still blocks the grant
 
   def test_main_off_revokes_and_requires_a_new_edge(self):

@@ -65,8 +65,15 @@ def lagd_kwargs(CP) -> dict:
 def lagd_publish(CP, learner, msg) -> None:
   """mazda-frogpilot lagd.get_msg: the all-speed learned delay once estimated, else steerActuatorDelay + 0.2.
 
+  A tune with a fixed delay (Scarab) publishes that instead. Only the published lateralDelay changes: the learner and
+  what it saves (lateralDelayEstimate, speed bins) carry on as they were.
+
   The manual "Actuator delay" lock (applied after this) still wins, like FrogPilot's SteerDelay toggle.
   """
+  from opendbc.car.mazda.bradley import fixed_lateral_delay
+  if (fixed := fixed_lateral_delay(CP)) is not None:
+    msg.lateralDelay.lateralDelay = float(fixed)
+    return
   openpilot10 = _openpilot10(CP)
   if not (active(CP) or openpilot10):
     return
@@ -75,6 +82,15 @@ def lagd_publish(CP, learner, msg) -> None:
   if openpilot10 and estimated:  # upstream lagd.get_msg: the same, within its MIN_LAG..MAX_LAG
     valid_mean_lag = min(max(valid_mean_lag, 0.15), 0.65)
   msg.lateralDelay.lateralDelay = float(valid_mean_lag) if estimated else float(learner.initial_lag)
+
+
+def controller_constants(CP, friction_threshold: float, jerk_gain: float, jerk_cutoff_hz: float) -> tuple[float, float, float]:
+  """StarPilot's own torque controller: its constants, or the calm ones when the selected tune brings them (Scarab)."""
+  from opendbc.car.mazda.bradley import profile_calm_tune
+  if not profile_calm_tune(CP):
+    return friction_threshold, jerk_gain, jerk_cutoff_hz
+  from openpilot.starpilot.bradley.openpilot10 import latcontrol_torque as op10
+  return op10.CALM_FRICTION_THRESHOLD, op10.CALM_JERK_GAIN, op10.CALM_LP_FILTER_CUTOFF_HZ
 
 
 def apply_center_deadzone(error, deadzone):

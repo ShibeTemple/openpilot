@@ -43,7 +43,7 @@ class Drive:
       # a lead far enough out and pulling away that neither lead trigger asks for openpilot
       openpilot_lead_status=True, openpilot_lead_d_rel=60., openpilot_lead_v_rel=1., openpilot_experimental_mode=False)
     self.actuators, _ = self.cc.update(CC.as_reader(), CS, 0)
-    return CS.acc["ACCEL_CMD"]
+    return self.cc.acc_command
 
 
 def op(accel):

@@ -48,7 +48,7 @@ def step(cc, op_accel, stock_accel, *, lead_v_rel, lead_d=30., distance_setting=
     openpilot_lead_status=True, openpilot_lead_d_rel=lead_d, openpilot_lead_v_rel=lead_v_rel,
     openpilot_experimental_mode=False)
   cc.update(CC.as_reader(), CS, 0)
-  return accel_of(CS.acc["ACCEL_CMD"])
+  return accel_of(cc.acc_command)
 
 
 def controller():

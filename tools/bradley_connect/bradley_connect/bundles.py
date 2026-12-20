@@ -23,7 +23,7 @@ KINDS = ("claude", "logs", "full")
 CHUNK = 1 << 20
 _heavy = threading.Semaphore(1)  # one bundle that parses logs at a time keeps memory flat
 PROFILE_LABELS = {"27jwong": "27jwong", "moretore": "MoreTore", "frogpilot": "FrogPilot",
-                  "advanced_frogpilot": "Adv. FP", "claude": "Claude"}
+                  "advanced_frogpilot": "Adv. FP", "claude": "Claude", "openpilot10": "OP 1.0", "scarab": "Scarab"}
 
 
 class _Sink(io.RawIOBase):

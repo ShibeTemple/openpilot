@@ -79,7 +79,8 @@ TOGGLES = (
    "following distance, stops and its own 3-second auto-resume. openpilot doesn't engage and doesn't steer " +
    "(always-on lateral included): you steer.</li>" +
    "<li><b>End:</b> press the MRCC button to turn cruise off. The next time cruise comes on is openpilot's again.</li>" +
-   "</ul>Only in Blended or openpilot mode (MRCC and MRCC S&G modes are stock already)."),
+   "</ul>Only in Blended or openpilot mode (MRCC and MRCC S&G modes are stock already), and <b>only with Always On " +
+   "Lateral off</b>: with it on, the panda drops the cruise message whenever openpilot is out, so the gesture does nothing."),
 )
 
 DISPLAY_TOGGLE = (
@@ -157,6 +158,7 @@ PROFILE_NAMES = {key: bradley.PROFILE_LABELS[key] for key in bradley.LATERAL_PRO
 OP10_CALM_TUNE_DESCRIPTION = (
   "Calms OP 1.0 steering torque ripple on the CX-30 without changing friction (0.33), gains, or safety limits: "
   "friction threshold 0.25 (from 0.2), JERK_GAIN 0.2 (from 0.3), and jerk LPF cutoff 0.6 Hz (from 1.2 Hz). "
+  "The <b>Scarab</b> lateral tune already includes this; the switch adds it to the other tunes. "
   "Off by default for identical upstream OP 1.0 behavior."
 )
 OP10_CURVE_SLOWDOWN_DESCRIPTION = (
@@ -169,8 +171,9 @@ OPENPILOT_10_DESCRIPTION = (
   "<ul><li><b>Gas and brake:</b> the most cautious of Scarab, the lead car ahead and your set speed. Experimental " +
   "mode makes no difference.</li>" +
   "<li><b>Lane changes:</b> blinker, then nudge the wheel. No automatic lane changes.</li>" +
-  "<li><b>Lateral Tune and Driver Monitoring:</b> switching this on moves both to <b>OP 1.0</b> (the CX-30 values " +
-  "openpilot 1.0 lacks: steer delay 0.335 s, friction 0.33, lat-accel factor 1.45, and openpilot 1.0's monitoring). " +
+  "<li><b>Lateral Tune and Driver Monitoring:</b> switching this on moves the tune to <b>Scarab</b> (the CX-30 values " +
+  "openpilot 1.0 lacks, measured with this model: steer delay fixed at 0.36 s, friction 0.33, lat-accel factor 1.45 and " +
+  "calmer steering constants) and monitoring to <b>OP 1.0</b>. " +
   "You can then pick others and this stays on. A tune brings its values; the steering code stays openpilot 1.0's. " +
   "Switching this off puts back what you had, unless you changed it.</li>" +
   "<li><b>Always On Lateral</b> works as in StarPilot, with driver monitoring counting it as engaged.</li>" +
@@ -186,20 +189,21 @@ LATERAL_DESCRIPTION = (
   "<b>FrogPilot</b> = mazda-frogpilot's values (your previous branch) · <b>Adv. FP</b> = Advanced FrogPilot: " +
   "mazda-frogpilot's values <i>and</i> its steering code · <b>Claude</b> = Adv. FP starting from your car's learned steer ratio · " +
   "<b>OP 1.0</b> = FrogPilot's values with a steer delay measured on the profile, and their own learned values; " +
-  "picked by the openpilot 1.0 Profile switch. " +
+  "upstream's own controller constants · <b>Scarab</b> = OP 1.0's values with everything measured with the Scarab model: a " +
+  "fixed 0.36 s steer delay and calmer steering constants (friction threshold 0.25, jerk gain 0.2, jerk filter 0.6 Hz); " +
+  "picked by the openpilot 1.0 Profile switch, the only place it has been measured. " +
   "With that profile on, every tune brings its values to openpilot 1.0's steering code (Adv. FP and Claude without " +
   "their FrogPilot code)." +
   "<ul><li><b>Steer delay:</b> 27jwong 0.25 s · MoreTore 0.5 s · FrogPilot, Adv. FP and Claude 0.335 s · OP 1.0 0.37 s " +
-  "(openpilot adds 0.2 s to each)</li>" +
+  "(openpilot adds 0.2 s to each, then learns) · Scarab 0.36 s in total, not learned</li>" +
   "<li><b>Torque curve a, b, c, offset:</b> 27jwong 6.694, 0.712, 0.215, +0.023 · the others " +
   "4.687, 0.800, 0.182, none</li>" +
-  "<li><b>Lat-accel factor:</b> 27jwong 1.1 · the others 1.45</li>" +
-  "<li><b>Friction:</b> 27jwong 0.367 · MoreTore 0.238 · FrogPilot, Adv. FP and Claude 0.33</li>" +
-  "<li><b>Center of mass from front:</b> 27jwong 41% · MoreTore 38% · FrogPilot, Adv. FP and Claude 41% " +
-  "of wheelbase</li>" +
+  "<li><b>Lat-accel factor:</b> 1.45 in all</li>" +
+  "<li><b>Friction:</b> MoreTore 0.238 · the others 0.33</li>" +
+  "<li><b>Center of mass from front:</b> MoreTore 38% · the others 41% of wheelbase</li>" +
   "<li><b>Starting steer ratio:</b> Claude 18.5 (what your car learned) · the others 15.5</li>" +
-  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · FrogPilot, Adv. FP and Claude no</li></ul>" +
-  "Steering limits are the same in all five. 27jwong, MoreTore and FrogPilot use StarPilot's steering controller. " +
+  "<li><b>Steer while stopped:</b> 27jwong yes · MoreTore yes · the others no</li></ul>" +
+  "Steering limits are the same in all of them. 27jwong, MoreTore, FrogPilot, OP 1.0 and Scarab use StarPilot's steering controller. " +
   "<b>Adv. FP</b> and <b>Claude</b> run mazda-frogpilot's: its torque controller (kp 1.0, ki 0.3), its model curvature timing and " +
   "0.1 s smoothing, one learned delay for all speeds (no speed bins), and the model's curve with no StarPilot " +
   "lane-change smoothing, turn assist or lane centering. It steers toward where the car should be one delay ahead, " +
@@ -228,7 +232,7 @@ LONG_MODE_DESCRIPTION = (
   "<li><b>openpilot:</b> openpilot controls speed at all times (camera-based; MRCC's request is ignored).</li>" +
   "<li><b>MRCC:</b> stock Mazda radar cruise controls speed at all times; openpilot passes its commands through " +
   "unchanged, including stops: after ~3 s stopped, press Resume or tap the gas. Experimental mode and the " +
-  "longitudinal tune do nothing. StarPilot's always-on lateral is unavailable.</li>" +
+  "longitudinal tune do nothing.</li>" +
   "<li><b>MRCC S&G:</b> MRCC controls gas and brake, but the comma handles stop-and-go: it holds the car at a " +
   "stop (up to 6 s) and releases it when openpilot's planner (camera) says the lead has moved, you press the gas, " +
   "or MRCC asks to resume. Like MoreTore's mazda-frogpilot with openpilot long off. Whether MRCC then pulls away " +
@@ -490,29 +494,31 @@ def _current_lateral_profile() -> int:
 # Each page: title, column headers, column width fractions, rows, footer. A one-cell row is a section header.
 GUIDE_PAGES = (
   ("Tunes: what each choice sets",
-   ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP", "Claude"), (0.24, 0.16, 0.15, 0.15, 0.15, 0.15),
+   ("Setting", "27jwong", "MoreTore", "FrogPilot", "Adv. FP", "Claude", "OP 1.0", "Scarab"),
+   (0.20, 0.13, 0.11, 0.11, 0.11, 0.11, 0.11, 0.12),
    (("Steering (Lateral Tune selector)",),
-    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s", "0.335 s"),
+    ("Steer delay (+0.2 s added)", "0.25 s", "0.5 s", "0.335 s", "0.335 s", "0.335 s", "0.37 s", "0.36 s total"),
     ("Torque curve a, b, c", "6.694, 0.712, 0.215", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182",
-     "4.687, 0.800, 0.182"),
-    ("Torque offset", "+0.023 (leans left)", "none", "none", "none", "none"),
-    ("Lat-accel factor", "1.1", "1.45", "1.45", "1.45", "1.45"),
-    ("Friction", "0.367", "0.238", "0.33", "0.33", "0.33"),
-    ("Friction threshold", "0.2", "0.2", "0.2", "0.3", "0.3"),
-    ("Center of mass from front", "41%", "38%", "41%", "41%", "41%"),
-    ("Starting steer ratio", "15.5", "15.5", "15.5", "15.5", "18.5"),
-    ("Steer while stopped", "yes", "yes", "no", "no", "no"),
-    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot", "FrogPilot"),
-    ("Learned delay", "by speed", "by speed", "by speed", "one value", "one value"),
+     "4.687, 0.800, 0.182", "4.687, 0.800, 0.182", "4.687, 0.800, 0.182"),
+    ("Torque offset", "+0.023", "none", "none", "none", "none", "none", "none"),
+    ("Lat-accel factor", "1.45", "1.45", "1.45", "1.45", "1.45", "1.45", "1.45"),
+    ("Friction", "0.33", "0.238", "0.33", "0.33", "0.33", "0.33", "0.33"),
+    ("Friction threshold", "0.2", "0.2", "0.2", "0.3", "0.3", "0.2", "0.25"),
+    ("Center of mass from front", "41%", "38%", "41%", "41%", "41%", "41%", "41%"),
+    ("Starting steer ratio", "15.5", "15.5", "15.5", "15.5", "18.5", "15.5", "15.5"),
+    ("Steer while stopped", "yes", "yes", "no", "no", "no", "no", "no"),
+    ("Steering controller", "StarPilot", "StarPilot", "StarPilot", "FrogPilot", "FrogPilot", "openpilot 1.0", "openpilot 1.0"),
+    ("Learned delay", "by speed", "by speed", "by speed", "one value", "one value", "one value", "fixed"),
     ("Gas & brake (Longitudinal Tune: ON = 27jwong, OFF = MoreTore & FrogPilot)",),
-    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0", "0"),
-    ("Integral gain ki", "1.0", "0.1", "0.1", "0.1", "0.1"),
-    ("Speed-error filter", "0.10 s", "none", "none", "none", "none"),
-    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none", "none", "none"),
-    ("Go-delay at a stop", "0.2 s", "none", "none", "none", "none"),
-    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5"),
+    ("Proportional gain kp", "0.2 - 0.5 by speed", "0", "0", "0", "0", "0", "0"),
+    ("Integral gain ki", "1.0", "0.1", "0.1", "0.1", "0.1", "0.1", "0.1"),
+    ("Speed-error filter", "0.10 s", "none", "none", "none", "none", "none", "none"),
+    ("Brake overshoot cap", "0.1 m/s² past plan", "none", "none", "none", "none", "none", "none"),
+    ("Go-delay at a stop", "0.2 s", "none", "none", "none", "none", "none", "none"),
+    ("Actuator delay / stop accel", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5", "0.35 s / -0.5",
+     "0.35 s / -0.5", "0.35 s / -0.5"),
     ("Tires (Tire Speed Correction)",),
-    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000", "x1.000", "x1.000")),
+    ("Wheel speed scale", "x1.049 (his tires)", "x1.000", "x1.000", "x1.000", "x1.000", "x1.000", "x1.000")),
    "Tap for longitudinal control modes (1/2)"),
   ("Longitudinal Control: who drives the pedals",
    ("Mode", "While moving", "Stops & pulling away", "Experimental mode"), (0.16, 0.36, 0.28, 0.20),
@@ -665,7 +671,8 @@ def learned_rows(s: dict) -> list:
   delay = s["delay"] if s["delay_estimated"] else None
   return [
     ("Steer delay", f"{s['delay']:.2f} s" if s["delay"] is not None else "-", f"{s['delay_base']:.2f} s",
-     frac(delay, s["delay_base"]), delay_note),
+     frac(delay, s["delay_base"]),
+     delay_note if s.get("delay_fixed") is None else f"for reference: this tune steers with a fixed {s['delay_fixed']:.2f} s"),
     ("Friction", f"{s['friction']:.3f}" if s["friction"] is not None else "-", f"{s['friction_base']:.3f}",
      frac(s["friction"] if s["torque_valid"] else None, s["friction_base"]), torque_note),
     ("Lat-accel factor", f"{s['laf']:.2f}" if s["laf"] is not None else "-", f"{s['laf_base']:.2f}",
@@ -869,7 +876,7 @@ def bradley_menu_items() -> list:
   lateral = multiple_button_item(lambda: _op10_title(bradley.LATERAL_PROFILE, "Lateral Tune"),
                                  lambda: _op10_description(bradley.LATERAL_PROFILE, tr(LATERAL_DESCRIPTION + RESTART_NOTE)),
                                  buttons=[lambda n=n: tr(n) for _, n in LATERAL_PROFILES],
-                                 selected_index=_current_lateral_profile(), button_width=190,
+                                 selected_index=_current_lateral_profile(), button_width=170,
                                  callback=lambda index, h=lat_holder: _lateral_callback(h["item"], index),
                                  icon="chffr_wheel.png")
   lat_holder["item"] = rows["lateral"] = lateral

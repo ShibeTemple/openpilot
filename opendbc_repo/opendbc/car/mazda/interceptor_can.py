@@ -197,6 +197,20 @@ def create_radar_command(packer, frame, active, CS, hold, command):
   return ret
 
 # GEN2 new mazdas
+ACC_NEUTRAL = 2000
+ACC_MIN, ACC_MAX = 1300, 2400  # what the panda accepts (safety/modes/mazda_interceptor.h)
+ACC_IDLE_MARKER = 3000  # the radar sends 4000 while MRCC is not engaged: a marker, not a request for gas
+
+
+def stock_acc_command(values) -> float:
+  """The radar's own GEN2 ACCEL_CMD as it may be sent on. The panda drops an ACC message outside its range, and the
+  radar's original is never forwarded, so a dropped message leaves the car with no ACC message at all."""
+  raw = float(values["ACCEL_CMD"])
+  if not values["ACC_ENABLED"] or raw > ACC_IDLE_MARKER:
+    return float(ACC_NEUTRAL)
+  return min(max(raw, float(ACC_MIN)), float(ACC_MAX))
+
+
 def create_acc_cmd(packer, values, hold, resume):
   enabled = bool(values["ACC_ENABLED"])
   return packer.make_can_msg("ACC", 2, {**values, "HOLD": hold and enabled, "RESUME": resume and enabled})

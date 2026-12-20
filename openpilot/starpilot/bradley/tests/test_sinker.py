@@ -90,7 +90,7 @@ class TestBradleysinkd(unittest.TestCase):
 
     updated = dict(base)
     updated[bradley.CLOSE_FOLLOW] = True
-    updated[bradley.LATERAL_PROFILE] = bradley.FROGPILOT
+    updated[bradley.STALK_EXPERIMENTAL] = True
     with open(self.menu_path, "w") as f:
       json.dump(updated, f)
 
@@ -104,11 +104,11 @@ class TestBradleysinkd(unittest.TestCase):
     # Disengage below max speed -> auto-applies pending live-safe changes
     sm.data['selfdriveState'].enabled = False
     hot = sinker.step()
-    self.assertEqual(hot, {bradley.CLOSE_FOLLOW: True, bradley.LATERAL_PROFILE: bradley.FROGPILOT})
+    self.assertEqual(hot, {bradley.CLOSE_FOLLOW: True, bradley.STALK_EXPERIMENTAL: True})
     self.assertFalse(sinker.pending)
     self.assertIsNone(applied.read_sink_skip())
     self.assertEqual(bradley.live_value(bradley.CLOSE_FOLLOW, False), True)
-    self.assertEqual(bradley.live_value(bradley.LATERAL_PROFILE, None), bradley.FROGPILOT)
+    self.assertEqual(bradley.live_value(bradley.STALK_EXPERIMENTAL, False), True)
     self.assertEqual(applied.status(onroad=True).level, applied.CURRENT)
 
   def test_pipeline_swap_and_safety_config_require_restart(self):
@@ -119,7 +119,9 @@ class TestBradleysinkd(unittest.TestCase):
     self.assertFalse(bradley.can_hot_apply(bradley.OPENPILOT_10, False, True))
     self.assertFalse(bradley.can_hot_apply(bradley.LATERAL_PROFILE, bradley.MORETORE, bradley.ADVANCED_FROGPILOT))
     self.assertFalse(bradley.can_hot_apply(bradley.LATERAL_PROFILE, bradley.ADVANCED_FROGPILOT, bradley.CLAUDE))
-    self.assertTrue(bradley.can_hot_apply(bradley.LATERAL_PROFILE, bradley.MORETORE, bradley.FROGPILOT))
+    # part of every tune is fixed at start (CarParams, torque curve, the controller chosen): never half-applied live
+    self.assertFalse(bradley.can_hot_apply(bradley.LATERAL_PROFILE, bradley.MORETORE, bradley.FROGPILOT))
+    self.assertFalse(bradley.can_hot_apply(bradley.GEN2_LONG_TUNE, True, False))
 
     base = self._seed_drive()
     updated = dict(base)

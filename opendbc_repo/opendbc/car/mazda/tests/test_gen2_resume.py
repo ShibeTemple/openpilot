@@ -60,9 +60,13 @@ def test_gen2_releases_hold_from_the_plan_with_longitudinal_active(monkeypatch):
     assert frame(stop=True) == (False, 0, 0)
     controller.frame = 200  # The hold delay has elapsed.
     assert frame(stop=True) == (False, 1, 0)
-    assert frame() == (True, 0, 1)
-    assert longitudinal_control.long_control_state == LongCtrlState.starting
-    assert parser.vl["ACC"]["ACCEL_CMD"] == 2000
+    # 27jwong's GEN2 tune waits 0.2 s before going; the car stays held until then.
+    for _ in range(25):
+      sent = frame()
+      if longitudinal_control.long_control_state != LongCtrlState.stopping:
+        break
+      assert sent == (True, 1, 0)
+    assert sent == (True, 0, 1)
     assert frame() == (True, 0, 1)
     assert longitudinal_control.long_control_state == LongCtrlState.starting
     out.vEgo, out.standstill = 0.25, False
@@ -109,7 +113,8 @@ def test_gen2_panda_requires_longitudinal_permission_for_resume(experience):
 
 
 @pytest.mark.parametrize("target,raw", [(0.0, 2000), (-1.0, 1800)])
-def test_gen2_e2e_coast_or_brake_overrides_positive_stock_acc(target, raw):
+def test_gen2_e2e_coast_or_brake_takes_over_from_positive_stock_acc(target, raw):
+  """GEN2 crossfades to openpilot instead of switching at once: always towards its request, and all the way there."""
   with OpenpilotPrefix():
     Params().put_bool("BlendedACC", True, block=True)
     cp = CarInterface.get_params(CAR.MAZDA_3_2019, gen_empty_fingerprint(), [], False, False, False)
@@ -118,17 +123,21 @@ def test_gen2_e2e_coast_or_brake_overrides_positive_stock_acc(target, raw):
     cc = structs.CarControl(longActive=True)
     cc.actuators.accel = target
 
-    for frame in range(3):
+    sent = []
+    for frame in range(300):
       ci.CC.frame = frame * 2
       now = 1_000_000_000 + frame * 20_000_000
       ci.CS.acc = {"ACCEL_CMD": 2300, "ACC_ENABLED": 1, "HOLD": 0, "RESUME": 0}
       ci.CC.experimental_mode = frame > 0
       _, messages = ci.CC.update(cc.as_reader(), ci.CS, now)
       parser.update([(now, messages)])
-      assert parser.vl["ACC"]["ACCEL_CMD"] == (2300 if frame == 0 else raw)
+      sent.append(parser.vl["ACC"]["ACCEL_CMD"])
+    assert sent[0] == 2300 and sent[-1] == raw
+    assert all(b <= a for a, b in zip(sent, sent[1:], strict=False))
 
 
-@pytest.mark.parametrize("gen1", [False, True])
+# GEN2 crossfades instead of switching: test_gen2_mrcc_handover.py and the test above cover it.
+@pytest.mark.parametrize("gen1", [True])
 def test_blended_acc_mode_changes_reset_outgoing_command(gen1):
   with OpenpilotPrefix():
     params = Params()

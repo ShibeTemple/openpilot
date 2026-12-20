@@ -1,5 +1,5 @@
 # From commaai/openpilot 64dce15d2592, openpilot/selfdrive/controls/lib/latcontrol_torque.py, with optional
-# CX-30 calm-steering constants behind bradley.OP10_CALM_TUNE (off by default: identical to upstream).
+# CX-30 calm-steering constants behind bradley.OP10_CALM_TUNE or the Scarab lateral tune (otherwise identical to upstream).
 # Run by openpilot10/controlsd.py, as upstream's controlsd runs it.
 import math
 import numpy as np

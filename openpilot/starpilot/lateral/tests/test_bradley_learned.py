@@ -150,7 +150,7 @@ def test_claude_profile_car_params():
   claude, frogpilot = bradley.LATERAL_PROFILE_VALUES[bradley.CLAUDE], bradley.LATERAL_PROFILE_VALUES[bradley.FROGPILOT]
   assert {k: v for k, v in claude.items() if k != "steer_ratio"} == frogpilot
   assert bradley.profile_baseline(bradley.CLAUDE)["steer_ratio"] == 18.5
-  assert bradley.profile_baseline(bradley.JWONG)["friction"] == 0.367
+  assert bradley.profile_baseline(bradley.JWONG)["friction"] == 0.33  # override.toml's, what his branch drove with
   assert bradley.uses_frogpilot_pipeline(bradley.CLAUDE) and bradley.uses_frogpilot_pipeline(bradley.ADVANCED_FROGPILOT)
   assert not any(bradley.uses_frogpilot_pipeline(p) for p in (bradley.JWONG, bradley.MORETORE, bradley.FROGPILOT))
 

@@ -144,9 +144,9 @@ export function icon(name, cls) {
 }
 
 // ---- tunes, steering-watch kinds ---------------------------------------------------------------------------------------
-export const PROFILES = ['27jwong', 'moretore', 'frogpilot', 'advanced_frogpilot', 'claude'];
+export const PROFILES = ['27jwong', 'moretore', 'frogpilot', 'advanced_frogpilot', 'claude', 'openpilot10', 'scarab'];
 export const PROFILE_LABELS = { '27jwong': '27jwong', moretore: 'MoreTore', frogpilot: 'FrogPilot',
-  advanced_frogpilot: 'Adv. FP', claude: 'Claude' };
+  advanced_frogpilot: 'Adv. FP', claude: 'Claude', openpilot10: 'OP 1.0', scarab: 'Scarab' };
 export const profileLabel = (p) => PROFILE_LABELS[p] || p || 'Unknown tune';
 export const profileVar = (p) => (PROFILES.includes(p) ? `var(--p-${p})` : 'var(--p-none)');
 export const profileColor = (p) => cssVar(PROFILES.includes(p) ? `--p-${p}` : '--p-none');

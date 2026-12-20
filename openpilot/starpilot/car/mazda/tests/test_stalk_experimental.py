@@ -14,8 +14,7 @@ STAMP = 5_000_000_000
 @pytest.fixture(autouse=True)
 def stalk_experimental_on(monkeypatch):
   """27jwong's 4-bar demand, which these tests describe, is Bradley's STALK_EXPERIMENTAL toggle (default off)."""
-  from opendbc.car.mazda import bradley, carcontroller
-  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  from opendbc.car.mazda import bradley
   monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: True)
 
 

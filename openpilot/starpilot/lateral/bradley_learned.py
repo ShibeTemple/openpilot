@@ -216,7 +216,7 @@ def summarize(values: dict | None, profile: str) -> dict:
   base = bradley.profile_baseline(profile)
   base_delay = base["steer_actuator_delay"] + 0.2
   out = {"profile": profile, "stored": values is not None, "reset_pending": reset_pending(profile),
-         "delay": None, "delay_estimated": False, "delay_base": base_delay, "bins": [],
+         "delay": None, "delay_estimated": False, "delay_base": base_delay, "delay_fixed": base["fixed_delay"], "bins": [],
          "friction": None, "friction_base": base["friction"], "laf": None, "laf_base": base["lat_accel_factor"],
          "torque_valid": False, "offset": None, "steer_ratio": None, "steer_ratio_base": base["steer_ratio"],
          "angle_offset": None}
@@ -262,7 +262,9 @@ def short_summary(s: dict) -> str:
   parts = []
   if s["reset_pending"]:
     return "reset on next drive"
-  if s["delay"] is not None and s["delay_estimated"]:
+  if s.get("delay_fixed") is not None:
+    parts.append(f"delay fixed {s['delay_fixed']:.2f} s")
+  elif s["delay"] is not None and s["delay_estimated"]:
     parts.append(f"delay {s['delay']:.2f} s ({s['delay'] - s['delay_base']:+.2f})")
   elif s["bins"] and any(b[2] for b in s["bins"]):
     learned = [b[1] for b in s["bins"] if b[2]]

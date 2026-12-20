@@ -1,6 +1,7 @@
 """Live-apply safe Bradley menu settings while driving when openpilot is disengaged.
 
-Only settings accepted by bradley.can_hot_apply(key, old, new) are hot-applied via
+Lateral and longitudinal tunes are never applied live: part of each is fixed when openpilot
+starts. Only settings accepted by bradley.can_hot_apply(key, old, new) are hot-applied via
 /dev/shm/bradley_live.json; settings that alter CarParams safety configs, require
 module re-imports, or change boot-time behavior keep the yellow/red restart-required flow.
 """
@@ -11,7 +12,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.bradley import applied
 
-SAFE_MAX_SPEED_MPS = 16.6  # ~60 kph -- above this we do not hot-swap lateral/live tuning
+SAFE_MAX_SPEED_MPS = 16.6  # ~60 kph -- above this nothing is applied live
 
 
 class Bradleysinkd:

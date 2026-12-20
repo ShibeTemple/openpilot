@@ -82,8 +82,9 @@ def test_distance_bars_map_to_personalities(setting, personality):
 
 def _cs(stock_cruise, accel_cmd, hold=1, resume=0, standstill=False):
   return SimpleNamespace(
-    out=SimpleNamespace(vEgo=0. if standstill else 10., standstill=standstill, steeringTorque=0., gasPressed=False),
-    acc={"ACCEL_CMD": accel_cmd, "ACC_ENABLED": 1, "RESUME": resume, "HOLD": hold},
+    out=SimpleNamespace(vEgo=0. if standstill else 10., standstill=standstill, steeringTorque=0., steeringPressed=False,
+                        gasPressed=False, brakePressed=False),
+    lkas_allowed_speed=True, acc={"ACCEL_CMD": accel_cmd, "ACC_ENABLED": 1, "RESUME": resume, "HOLD": hold},
     op_crawl=standstill, distance_setting=3, cam_lkas=0, stock_cruise=stock_cruise,
     openpilot_lead_status=True, openpilot_lead_d_rel=5., openpilot_lead_v_rel=-3., openpilot_experimental_mode=False)
 

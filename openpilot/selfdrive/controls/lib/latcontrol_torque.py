@@ -80,12 +80,13 @@ class LatControlTorque(LatControl):
     self.update_limits()
     from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
     self.bradley_frogpilot = bradley_frogpilot.create(self, CP, dt)  # Bradley's menu: Advanced FrogPilot controller
-    self._bradley_live_profile = None
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
     self.lat_accel_request_buffer = deque([0.0] * self.lat_accel_request_buffer_len, maxlen=self.lat_accel_request_buffer_len)
     self.lookahead_frames = int(JERK_LOOKAHEAD_SECONDS / self.dt)
-    self.jerk_filter = FirstOrderFilter(0.0, 1 / (2 * np.pi * LP_FILTER_CUTOFF_HZ), self.dt)
+    self.friction_threshold, self.jerk_gain, jerk_cutoff_hz = bradley_frogpilot.controller_constants(  # Bradley's menu: Scarab
+      CP, FRICTION_THRESHOLD, JERK_GAIN, LP_FILTER_CUTOFF_HZ)
+    self.jerk_filter = FirstOrderFilter(0.0, 1 / (2 * np.pi * jerk_cutoff_hz), self.dt)
     self.turn_assist = create_turn_assist(CP, turn_assist)
     self.starpilot_extension = create_extension(self, CP, self.controller_mode, self.controller_policy, turn_assist=turn_assist)
     if self.starpilot_extension is not None:
@@ -133,16 +134,6 @@ class LatControlTorque(LatControl):
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
     if self.bradley_frogpilot is not None:  # Bradley's menu: Advanced FrogPilot replaces the whole torque path
       return self.bradley_frogpilot.update(active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay)
-    if not active and self.CP.brand == 'mazda' and self.CP.lateralTuning.which() == 'torque':  # bradleysinkd live safe profile hot-swap
-      from opendbc.car.mazda import bradley as _bradley
-      if self.CP.carFingerprint == _bradley.CAR.MAZDA_CX_30:
-        live_profile = _bradley.live_value(_bradley.LATERAL_PROFILE, None)
-        if live_profile in _bradley.HOT_SWAP_PROFILES and live_profile != self._bradley_live_profile:
-          baseline = _bradley.profile_baseline(live_profile)
-          self.torque_params.latAccelFactor = baseline["lat_accel_factor"]
-          self.torque_params.friction = baseline["friction"]
-          self._bradley_live_profile = live_profile
-          self.update_limits()
     self.flm_surface = self.flm_source.sample(active=active, speed=CS.vEgo)
     if self.manual_flm_effects is not None:
       self.manual_flm_effects.begin_frame()
@@ -190,7 +181,7 @@ class LatControlTorque(LatControl):
     ff = gravity_adjusted_future_lateral_accel
     # latAccelOffset corrects roll compensation bias from device roll misalignment relative to car roll
     ff -= self.torque_params.latAccelOffset
-    threshold = flm.base_threshold(self.flm_surface, CS.vEgo, FRICTION_THRESHOLD)
+    threshold = flm.base_threshold(self.flm_surface, CS.vEgo, self.friction_threshold)
     ff, threshold = flm.stages(self.flm_surface, CS, setpoint, desired_lateral_jerk, ff, threshold)
     if friction_policy is not None:
       threshold = friction_policy.friction_threshold(CS.vEgo, setpoint, desired_lateral_jerk)
@@ -205,8 +196,7 @@ class LatControlTorque(LatControl):
       limited=steer_limited_by_safety or curvature_limited,
       curvature_limited=curvature_limited,
     )
-    friction_input = error + JERK_GAIN * desired_lateral_jerk
-    selected_friction = self.friction(friction_input, lateral_accel_deadzone, threshold, CS, setpoint)
+    selected_friction = self.friction(error + self.jerk_gain * desired_lateral_jerk, lateral_accel_deadzone, threshold, CS, setpoint)
     ff += auto_stages.apply_selected_friction(
       self, CS, setpoint, float(selected_friction), active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited
     )

@@ -77,6 +77,8 @@ class CarController(CarControllerBase):
     self.frogpilot_stop = bool(self.blended_acc and blended_frogpilot_stop_enabled())
     if self.frogpilot_stop:
       self.hold_whole_stop = False
+    self.frogpilot_stop_setting = self.frogpilot_stop
+    self.acc_command = float(mazdacan.ACC_NEUTRAL)  # last GEN2 ACCEL_CMD, as sent
     self.lead_d_filter = FirstOrderFilter(0.0, .075, DT_CTRL, initialized=False)
     self.lead_v_filter = FirstOrderFilter(0.0, .075, DT_CTRL, initialized=False)
     self.lead_distance = 0.0
@@ -110,6 +112,14 @@ class CarController(CarControllerBase):
       self.acc_filter.x = output = target
     return output
 
+  def _refresh_stop_style(self) -> None:
+    """Blended's stop style is synced live. Change it only between engagements, never during a stop in progress."""
+    from opendbc.car.mazda.bradley import holds_whole_stop, blended_frogpilot_stop_enabled
+    setting = bool(self.blended_acc and blended_frogpilot_stop_enabled())
+    if setting != self.frogpilot_stop_setting:
+      self.frogpilot_stop_setting = self.frogpilot_stop = setting
+      self.hold_whole_stop = holds_whole_stop(self.CP) and not setting
+
   def press_waits_for_floor(self) -> bool:
     if not self.hold_whole_stop or self.driver_go or not self.openpilot_launch:
       return False
@@ -118,7 +128,7 @@ class CarController(CarControllerBase):
     period = round((RESUME_PRESS_S + RESUME_GAP_S) * 50)
     return self.go_frames % period >= round(RESUME_PRESS_S * 50)
 
-  def _trace_standstill(self, CC, CS, hold, resume) -> None:
+  def _trace_standstill(self, CC, CS, acc, hold, resume) -> None:
     try:
       stopped = bool(CS.out.standstill and CC.longActive)
       if stopped:
@@ -132,8 +142,8 @@ class CarController(CarControllerBase):
                                  "radar: accel_cmd=%s hold=%s resume=%s acc_enabled=%s | gas=%s brake=%s v=%.2f long_active=%s")),
                        "ended" if ended else "holding", self.stop_log_frames / 50, CC.actuators.longControlState,
                        CC.actuators.accel, CC.cruiseControl.resume, self.go_frames, self.launch_frames,
-                       self.blend_coeff, getattr(CS, "op_crawl", None), CS.acc.get("ACCEL_CMD"), hold, resume,
-                       CS.acc.get("ACC_ENABLED"), stock.get("ACCEL_CMD"), stock.get("HOLD"), stock.get("RESUME"),
+                       self.blend_coeff, getattr(CS, "op_crawl", None), acc.get("ACCEL_CMD"), hold, resume,
+                       acc.get("ACC_ENABLED"), stock.get("ACCEL_CMD"), stock.get("HOLD"), stock.get("RESUME"),
                        stock.get("ACC_ENABLED"), CS.out.gasPressed, getattr(CS.out, "brakePressed", None),
                        CS.out.vEgo, CC.longActive)
       if not stopped:
@@ -216,12 +226,15 @@ class CarController(CarControllerBase):
       report_long_owner(self.CP, CS, CC, 0.0, self.blended_acc)
 
     elif self.CP.flags & MazdaFlags.GEN2:
-      from opendbc.car.mazda.bradley import stalk_experimental_enabled, mrcc_accel_command, report_long_owner
+      from opendbc.car.mazda.bradley import stalk_experimental_enabled, mrcc_passthrough, mrcc_only, report_long_owner
       blended_acc = self.blended_acc
-      acc = dict(CS.acc)
+      # Every path below starts from a command the panda accepts: its message is the only ACC message the car gets.
+      stock_acc = mazdacan.stock_acc_command(CS.acc)
+      acc = {**CS.acc, "ACCEL_CMD": stock_acc}
       acc_gap = None
 
       if not CC.longActive:
+        self._refresh_stop_style()
         self.accel_smoother.reset()
         self.launch_frames = self.rolling_frames = 0
         self.resume_timer_frame = -50
@@ -231,7 +244,6 @@ class CarController(CarControllerBase):
       self.blend_source = experimental_mode
 
       if self.CP.openpilotLongitudinalControl and CC.longActive:
-        stock_acc = CS.acc["ACCEL_CMD"]
         op_accel = self.accel_smoother.update(float(CC.actuators.accel), CC.actuators.longControlState, CS.out.vEgo)
         op_acc = float(np.clip((op_accel * ACCEL_CMD_SCALE) + 2000, 1300, 2400))
         if CS.acc["ACC_ENABLED"]:
@@ -311,12 +323,18 @@ class CarController(CarControllerBase):
                                    float(np.interp(lead_headway, LEAD_PENALTY_HEADWAY, LEAD_PENALTY)),
                                    TRANSITION_TIME_MIN)
 
-      CS.acc["ACCEL_CMD"] = acc["ACCEL_CMD"]
-      sent_accel = mrcc_accel_command(self.CP, CS, sent_accel)
-      acc["ACCEL_CMD"] = CS.acc["ACCEL_CMD"]
+      if mrcc_passthrough(self.CP):  # MRCC and MRCC + S&G: the radar's request, not openpilot's
+        acc["ACCEL_CMD"] = stock_acc
+        sent_accel = (stock_acc - mazdacan.ACC_NEUTRAL) / ACCEL_CMD_SCALE if CS.acc["ACC_ENABLED"] else None
+      # The panda accepts anything but neutral only while openpilot's longitudinal permission is active.
+      stock_allowed = bool(CS.acc["ACC_ENABLED"] and not CS.out.gasPressed and not getattr(CS.out, "brakePressed", False))
+      if not (CC.longActive if self.CP.openpilotLongitudinalControl else stock_allowed):
+        acc["ACCEL_CMD"] = float(mazdacan.ACC_NEUTRAL)
+        sent_accel = None
+      self.acc_command = acc["ACCEL_CMD"]
       report_long_owner(self.CP, CS, CC, self.blend_coeff, blended_acc)
 
-      if not CC.longActive or CS.out.brakePressed:
+      if not CC.longActive or getattr(CS.out, "brakePressed", False):
         self.resume_timer_frame = -50
 
       if self.frame % 2 == 0:  # ACC is sent at 50 Hz.
@@ -327,7 +345,7 @@ class CarController(CarControllerBase):
           self.driver_go = False
         elif self.frame - self.hold_delay_frame >= 50:
           # Wait until the car has stopped before applying the electric brake.
-          if (CC.longActive and not CS.out.brakePressed and
+          if (CC.longActive and not getattr(CS.out, "brakePressed", False) and
               ((CC.cruiseControl.resume and CC.actuators.longControlState != LongCtrlState.stopping) or
                CC.cruiseControl.override or CS.out.gasPressed or
                CC.actuators.longControlState in (LongCtrlState.starting, LongCtrlState.pid) or
@@ -358,9 +376,10 @@ class CarController(CarControllerBase):
         elif self.go_frames == 0:
           self.stuck_logged = False
         self.resume_last = resume
-        self._trace_standstill(CC, CS, hold, resume)
-        if not self.CP.openpilotLongitudinalControl:
-          hold, resume = bool(CS.acc["HOLD"]), bool(CS.acc["RESUME"])
+        self._trace_standstill(CC, CS, acc, hold, resume)
+        if not self.CP.openpilotLongitudinalControl or mrcc_only(self.CP):
+          allowed = CC.longActive if self.CP.openpilotLongitudinalControl else stock_allowed
+          hold, resume = bool(CS.acc["HOLD"]) and allowed, bool(CS.acc["RESUME"]) and allowed
           can_sends.append(mazdacan.create_acc_cmd(self.packer, acc, hold, resume))
         else:
           can_sends.append(mazdacan.create_acc_cmd(self.packer, acc, hold and CC.longActive, resume and CC.longActive))

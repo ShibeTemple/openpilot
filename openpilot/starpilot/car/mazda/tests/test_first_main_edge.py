@@ -1,9 +1,7 @@
-"""The first MAIN-on edge after boot lands on a frame card still reports as faulted.
+"""The CX-30 boots with MAIN off, so the first MAIN-on edge lands on a frame card still reports as faulted.
 
-TransportPauseFeedback starts failed and stays failed until its first acknowledged axis reply, and the CX-30
-boots with MAIN off, so the only reply before the first MAIN edge is the unacknowledged MAIN-off one. On real
-drives the edge frame had fault_active=True, the next frame False, and the MAIN pulse was spent on the faulted
-frame. These tests drive the same frame sequence through the real intent.
+Steering must still arm for that first press once the fault clears and the axis is acknowledged. Upstream's startup
+path (observe_startup_readiness) does it. These tests drive the frame sequence seen on real drives through the intent.
 """
 
 import pytest
@@ -14,7 +12,7 @@ from openpilot.cereal import messaging
 from openpilot.starpilot.aol.intent import AolSettings
 from openpilot.starpilot.aol.tests.test_gm_held_native import Peers
 from openpilot.starpilot.aol.wire import PandaSlot, SafetyState, encode_safety
-from openpilot.starpilot.car.mazda.stock_intent import MAIN_EDGE_HOLD_NS, MazdaStockCardIntent
+from openpilot.starpilot.car.mazda.stock_intent import MazdaStockCardIntent
 
 NOW = 10_000_000_000
 FRAME = 10_000_000
@@ -82,12 +80,14 @@ def booted_with_main_off(cp):
   return intent
 
 
-def test_first_main_edge_arms_once_the_main_off_fault_clears():
+def test_first_main_edge_arms_once_the_fault_clears_and_the_axis_is_acknowledged():
   cp = cx30()
   intent = booted_with_main_off(cp)
   assert not frame(intent, cp, NOW, True, True)  # the edge frame itself: still the MAIN-off reply
-  assert not frame(intent, cp, NOW + FRAME, True, False)  # first clean frame re-seats gesture neutral
-  assert frame(intent, cp, NOW + 2 * FRAME, True, None)
+  assert not frame(intent, cp, NOW + FRAME, True, False)
+  # MAIN-off events may linger in the next axis replies; nothing arms before an acknowledged one
+  latched = [frame(intent, cp, NOW + tick * FRAME, True, False, ack=True, events=()) for tick in range(2, 8)]
+  assert latched[-1] and not latched[0]
 
 
 def test_main_edge_on_a_clean_frame_still_arms_on_that_frame():
@@ -98,67 +98,19 @@ def test_main_edge_on_a_clean_frame_still_arms_on_that_frame():
   assert frame(intent, cp, NOW, True, None)
 
 
-@pytest.mark.parametrize('bad', ['immediate', 'soft', 'other_user_disable', 'no_main_off_event', 'acknowledged',
-                                 'active_axis', 'producer', 'native_request'])
-def test_only_the_healthy_main_off_reply_excuses_the_edge(bad):
+@pytest.mark.parametrize('bad', ['immediate', 'soft', 'no_ack', 'producer', 'native_request', 'brake', 'main_off'])
+def test_first_main_edge_never_arms_without_a_healthy_acknowledged_axis(bad):
   cp = cx30()
   intent = booted_with_main_off(cp)
-  edge = {
-    'immediate': {'events': (*MAIN_OFF, ('controlsMismatch', 'immediate'))},
-    'soft': {'events': (*MAIN_OFF, ('commIssue', 'soft'))},
-    'other_user_disable': {'events': (*MAIN_OFF, ('seatbeltNotLatched', 'user'))},
-    'no_main_off_event': {'events': (('pcmDisable', 'user'),)},
-    'acknowledged': {'ack': True},
-    'active_axis': {'mode': 'lateralOnly'},
+  kwargs = {'ack': True, 'events': ()} | {
+    'immediate': {'events': (('controlsMismatch', 'immediate'),)},
+    'soft': {'events': (('commIssue', 'soft'),)},
+    'no_ack': {'ack': False},
     'producer': {'producer': 'other-card'},
     'native_request': {'requested': True},
+    'brake': {'brake': True},
+    'main_off': {},
   }[bad]
-  assert not frame(intent, cp, NOW, True, True, **edge)
-  for tick in range(1, 6):
-    assert not frame(intent, cp, NOW + tick * FRAME, True, False if tick % 2 else None)
-
-
-@pytest.mark.parametrize('brake', [False, True])
-def test_pedal_pressed_is_main_off_only_with_the_brake_down(brake):
-  cp = cx30()
-  intent = booted_with_main_off(cp)
-  events = (*MAIN_OFF, ('pedalPressed', 'user'))
-  assert not frame(intent, cp, NOW, True, True, events=events, brake=brake)
-  frame(intent, cp, NOW + FRAME, True, False, brake=brake)
-  assert frame(intent, cp, NOW + 2 * FRAME, True, None, brake=brake) is brake
-
-
-def test_held_edge_expires_without_renewal():
-  cp = cx30()
-  intent = booted_with_main_off(cp)
   assert not frame(intent, cp, NOW, True, True)
-  now = NOW
-  while now <= NOW + MAIN_EDGE_HOLD_NS:
-    now += FRAME
-    assert not frame(intent, cp, now, True, True)
-  for tick in range(1, 4):
-    assert not frame(intent, cp, now + tick * FRAME, True, False)
-
-
-@pytest.mark.parametrize('withdrawal', ['main_off', 'cancel', 'disabled'])
-def test_held_edge_is_dropped_by_a_withdrawal(withdrawal):
-  cp = cx30()
-  intent = booted_with_main_off(cp)
-  assert not frame(intent, cp, NOW, True, True)
-  cs = car_state(withdrawal != 'main_off')
-  if withdrawal == 'cancel':
-    cs = cs.as_builder()
-    cs.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.cancel, pressed=True)]
-    cs = cs.as_reader()
-  elif withdrawal == 'disabled':
-    intent.settings = AolSettings(False, 0., 0, 0, (0, 0, 0), (0, 0, 0))
-  sm, native = peers(cp, NOW + FRAME)
-  intent.observe_startup_readiness(sm, cs, native=native, panda_ready=True, now_ns=NOW + FRAME, producer=PRODUCER)
-  intent.update(cs, fault_active=False, now_ns=NOW + FRAME)
-  assert not intent.main_pending_ns and not intent.allowed_latch
-  if withdrawal == 'main_off':
-    return  # MAIN back on later is a new physical edge with its own arm, not this held one
-  if withdrawal == 'disabled':
-    intent.settings = AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0))
-  for tick in range(2, 6):
-    assert not frame(intent, cp, NOW + tick * FRAME, True, None)
+  for tick in range(1, 12):
+    assert not frame(intent, cp, NOW + tick * FRAME, bad != 'main_off', False, **kwargs)

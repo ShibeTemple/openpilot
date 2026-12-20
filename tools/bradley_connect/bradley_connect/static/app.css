@@ -27,6 +27,8 @@
   --p-frogpilot: #00a888;
   --p-advanced_frogpilot: #d28e05;
   --p-claude: #e24d8b;
+  --p-openpilot10: #7a5cd6;
+  --p-scarab: #b8392f;
   --p-none: #8a93a6;
   /* steering-watch kinds: status steps by severity, takeovers violet; always shown with an icon and a label */
   --k-late: #fbb315;
@@ -80,6 +82,8 @@
     --p-frogpilot: #00b894;
     --p-advanced_frogpilot: #f2a600;
     --p-claude: #ee7fac;
+    --p-openpilot10: #a08bf0;
+    --p-scarab: #e8665a;
     --k-override: #6a4ce2;
     --s1: #257de0;
     --s2: #f47230;
