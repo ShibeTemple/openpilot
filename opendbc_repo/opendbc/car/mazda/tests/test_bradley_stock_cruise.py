@@ -90,7 +90,7 @@ def _cs(stock_cruise, accel_cmd, hold=1, resume=0, standstill=False):
 
 @pytest.fixture
 def sent(monkeypatch):
-  from opendbc.car.mazda import mazdacan
+  from opendbc.car.mazda import interceptor_can as mazdacan
   msgs = []
   real = mazdacan.create_acc_cmd
 
@@ -166,7 +166,7 @@ def test_stock_mode_hides_cruise_from_openpilot(monkeypatch):
 
 @pytest.fixture
 def steering(monkeypatch):
-  from opendbc.car.mazda import mazdacan
+  from opendbc.car.mazda import interceptor_can as mazdacan
   torques = []
   real = mazdacan.create_steering_control
 
@@ -192,13 +192,12 @@ def test_stock_mode_sends_no_steering_torque(sent, steering, stock_cruise):
 
 
 def test_four_bars_is_just_the_farthest_gap_with_the_toggle_off(monkeypatch):
-  from opendbc.car.mazda import carcontroller
-  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: False)
+  monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: False)
   d = Drive()
   for _ in range(300):
     d.step(20., LongCtrlState.pid, 0.2, stock=op(0.2), distance_setting=1)
   assert d.cc.blend_coeff == 0.
-  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: True)
   for _ in range(300):
     d.step(20., LongCtrlState.pid, 0.2, stock=op(0.2), distance_setting=1)
   assert d.cc.blend_coeff == 1.

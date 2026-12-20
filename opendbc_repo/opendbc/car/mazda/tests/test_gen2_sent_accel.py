@@ -2,7 +2,7 @@
 import pytest
 
 from opendbc.car import structs
-from opendbc.car.mazda.carcontroller import ACCEL_CMD_SCALE
+from opendbc.car.mazda.interceptor_controller import ACCEL_CMD_SCALE
 from opendbc.car.mazda.tests.test_gen2_crawl_zone import Drive
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState

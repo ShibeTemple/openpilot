@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from opendbc.car import gen_empty_fingerprint, structs
-from opendbc.car.mazda.carcontroller import ACCEL_CMD_SCALE
+from opendbc.car.mazda.interceptor_controller import ACCEL_CMD_SCALE
 from opendbc.car.mazda.gen2_longitudinal import KI, KP, policy_for
 from opendbc.car.mazda.interface import CarInterface
 from opendbc.car.mazda.tests.test_gen2_longitudinal import make_cp
@@ -24,8 +24,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 @pytest.fixture(autouse=True)
 def stalk_experimental_on(monkeypatch):
   """27jwong's 4-bar demand, which these tests describe, is Bradley's STALK_EXPERIMENTAL toggle (default off)."""
-  from opendbc.car.mazda import bradley, carcontroller
-  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  from opendbc.car.mazda import bradley
   monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: True)
 HIGHWAY = 25.
 

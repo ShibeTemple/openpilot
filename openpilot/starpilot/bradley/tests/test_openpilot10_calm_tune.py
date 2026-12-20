@@ -64,12 +64,14 @@ class TestOpenpilot10CalmTune(unittest.TestCase):
     self.assertFalse(off.calm_tune)
     self.assertEqual(off.friction_threshold, 0.2)
     self.assertEqual(off.jerk_gain, 0.3)
-    self.assertAlmostEqual(off.jerk_filter.rc, 1 / (2 * math.pi * 1.2))
+    rc_off = 1 / (2 * math.pi * 1.2)
+    self.assertAlmostEqual(off.jerk_filter.alpha, 0.01 / (rc_off + 0.01))
 
     self.assertTrue(on.calm_tune)
     self.assertEqual(on.friction_threshold, 0.25)
     self.assertEqual(on.jerk_gain, 0.2)
-    self.assertAlmostEqual(on.jerk_filter.rc, 1 / (2 * math.pi * 0.6))
+    rc_on = 1 / (2 * math.pi * 0.6)
+    self.assertAlmostEqual(on.jerk_filter.alpha, 0.01 / (rc_on + 0.01))
 
   def test_openpilot10_notes_and_drive_changes(self):
     s_off = dict(bradley.DEFAULTS, **{bradley.OPENPILOT_10: True, bradley.OP10_CALM_TUNE: False})

@@ -6,7 +6,7 @@ ACCEL_CMD + the comma's RESUME) pulled away. openpilot's first request out of a 
 import pytest
 
 from opendbc.car import structs
-from opendbc.car.mazda.carcontroller import (ACCEL_CMD_SCALE, LAUNCH_END_SPEED, LAUNCH_GIVE_UP_S, LAUNCH_MAX_ACCEL,
+from opendbc.car.mazda.interceptor_controller import (ACCEL_CMD_SCALE, LAUNCH_END_SPEED, LAUNCH_GIVE_UP_S, LAUNCH_MAX_ACCEL,
                                              LAUNCH_MIN_ACCEL, RESUME_GAP_S, RESUME_PRESS_S)
 from opendbc.car.mazda.tests.test_gen2_crawl_zone import STOCK_HOLD, Drive, op
 from openpilot.common.realtime import DT_CTRL
@@ -80,7 +80,7 @@ def test_holding_at_a_stop_is_unchanged():
 @pytest.fixture
 def sent_bits(monkeypatch):
   """(HOLD, RESUME, ACCEL_CMD) of every ACC message the controller sends."""
-  from opendbc.car.mazda import carcontroller
+  from opendbc.car.mazda import interceptor_controller as carcontroller
   bits = []
   real = carcontroller.mazdacan.create_acc_cmd
 
@@ -243,7 +243,7 @@ def test_frogpilot_go_never_sends_less_than_the_floor_for_a_creep_level_mrcc(sen
 
 
 def test_a_crawl_that_stops_again_gets_a_fresh_launch(sent_bits):
-  from opendbc.car.mazda.carcontroller import LAUNCH_MAX_S
+  from opendbc.car.mazda.interceptor_controller import LAUNCH_MAX_S
   d = stopped(False)
   for _ in range(int((LAUNCH_MAX_S + 1) / DT_CTRL)):  # creeping below LAUNCH_END_SPEED past the rolling cap
     d.step(0.5, LongCtrlState.pid, 0.1)

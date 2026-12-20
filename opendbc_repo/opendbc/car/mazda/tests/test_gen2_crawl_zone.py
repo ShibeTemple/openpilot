@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.mazda.carcontroller import ACCEL_CMD_SCALE, BLEND_JERK_MAX
-from opendbc.car.mazda.carstate import OP_CRAWL_EXIT_SPEED, OP_CRAWL_SPEED, op_crawl_zone
+from opendbc.car.mazda.interceptor_controller import ACCEL_CMD_SCALE, BLEND_JERK_MAX
+from opendbc.car.mazda.interceptor_state import OP_CRAWL_EXIT_SPEED, OP_CRAWL_SPEED, op_crawl_zone
 from opendbc.car.mazda.interface import CarInterface
 from opendbc.car.mazda.values import CAR
 from openpilot.common.realtime import DT_CTRL
@@ -19,8 +19,7 @@ STOCK_HOLD = 2000 - 1.0 * ACCEL_CMD_SCALE
 @pytest.fixture(autouse=True)
 def stalk_experimental_on(monkeypatch):
   """27jwong's 4-bar demand, which these tests describe, is Bradley's STALK_EXPERIMENTAL toggle (default off)."""
-  from opendbc.car.mazda import bradley, carcontroller
-  monkeypatch.setattr(carcontroller, "stalk_experimental_enabled", lambda: True)
+  from opendbc.car.mazda import bradley
   monkeypatch.setattr(bradley, "stalk_experimental_enabled", lambda: True)
 
 
@@ -138,7 +137,7 @@ def test_closest_stalk_setting_still_hands_over_above_the_zone():
 
 def test_a_lead_handover_holds_until_the_lead_is_clearly_clear():
   """Following at MRCC's own closest gap (~0.9 s) must not walk the crossfade up and down."""
-  from opendbc.car.mazda.carcontroller import LEAD_HOLD_S
+  from opendbc.car.mazda.interceptor_controller import LEAD_HOLD_S
   d = Drive()
   coeffs = []
   for i in range(1500):  # 20 m/s, lead flickering between 0.85 s and 1.0 s of headway every half second
