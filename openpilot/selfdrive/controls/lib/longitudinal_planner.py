@@ -204,6 +204,7 @@ class LongitudinalPlanner:
     self.ford_stop_approach = ford_stop_owner(CP, STOP_DISTANCE - .5) or vw_stop_owner(CP, STOP_DISTANCE - .5)
     self.preap_adaptive = preap_adaptive_owner(CP)
     self.close_follow = close_follow_for(CP, dt)  # Bradley's menu: Low-Speed Close Follow
+    self._bradley_live_close_follow = None
 
   def set_long_delays(self, gas_delay: float, brake_delay: float):
     self.gas_delay, self.brake_delay = float(gas_delay), float(brake_delay)
@@ -359,6 +360,13 @@ class LongitudinalPlanner:
                     extra_stopped_gap_m=(selected_profiles.extra_stopped_gap_m if profile_eligible and selected_profiles is not None else 0.0),
                     stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history),
                     close_follow=self.close_follow if self.close_follow is not None and not reset_state else None)
+    if self.CP.brand == 'mazda' and reset_state:  # bradleysinkd live safe toggle sync
+      from opendbc.car.mazda import bradley as _bradley
+      from openpilot.starpilot.longitudinal.bradley_close_follow import CloseFollow
+      live_cf = _bradley.live_value(_bradley.CLOSE_FOLLOW, None)
+      if live_cf is not None and bool(live_cf) != self._bradley_live_close_follow:
+        self._bradley_live_close_follow = bool(live_cf)
+        self.close_follow = CloseFollow(self.dt) if (self._bradley_live_close_follow and not _bradley.openpilot10_active(self.CP)) else None
     if self.close_follow is not None and reset_state:
       self.close_follow.reset()
 

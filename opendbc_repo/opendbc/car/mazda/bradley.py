@@ -494,10 +494,13 @@ def openpilot_long_share(cp, cs, cc, blend_coeff: float, blended: bool):
   return 1.0
 
 
-@cache
 def _display_enabled_at_start() -> bool:
-  # read once per process like the MRCC S&G mode: changing the toggle restarts openpilot
-  return load()[BRADLEY_DISPLAY]
+  return bool(live_value(BRADLEY_DISPLAY, _display_default()))
+
+
+@cache
+def _display_default() -> bool:
+  return bool(load()[BRADLEY_DISPLAY])
 
 
 def report_long_owner(cp, cs, cc, blend_coeff: float, blended: bool) -> None:
@@ -539,18 +542,32 @@ DISTANCE_PERSONALITY = {4: 0, 3: 1, 2: 2, 1: 2}  # log.LongitudinalPersonality: 
 DISTANCE_BARS = {4: 1, 3: 2, 2: 3, 1: 4}
 
 
-@cache
 def blended_frogpilot_stop_enabled() -> bool:
-  """Blended mode's standstill as mazda-frogpilot does it. Read once per process (a change restarts openpilot)."""
+  """Blended mode's standstill as mazda-frogpilot does it. Supports live sync via bradleysinkd."""
+  try:
+    return bool(live_value(BLENDED_FROGPILOT_STOP, _blended_frogpilot_stop_default()))
+  except Exception:
+    return False
+
+
+@cache
+def _blended_frogpilot_stop_default() -> bool:
   try:
     return bool(load()[BLENDED_FROGPILOT_STOP])
   except Exception:
     return False
 
 
-@cache
 def stalk_experimental_enabled() -> bool:
-  """Whether 4 bars demands experimental mode / openpilot long. Read once per process (a change restarts openpilot)."""
+  """Whether 4 bars demands experimental mode / openpilot long. Supports live sync via bradleysinkd."""
+  try:
+    return bool(live_value(STALK_EXPERIMENTAL, _stalk_experimental_default()))
+  except Exception:
+    return False
+
+
+@cache
+def _stalk_experimental_default() -> bool:
   try:
     return bool(load()[STALK_EXPERIMENTAL])
   except Exception:
@@ -570,8 +587,15 @@ STOCK_GESTURE_TAPS = 2
 STOCK_CRUISE_PATH = os.path.join("/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir(), "bradley_stock_cruise")
 
 
-@cache
 def _stock_gesture_enabled() -> bool:
+  try:
+    return bool(live_value(STOCK_CRUISE_GESTURE, _stock_gesture_default()))
+  except Exception:
+    return False
+
+
+@cache
+def _stock_gesture_default() -> bool:
   try:
     return bool(load()[STOCK_CRUISE_GESTURE])
   except Exception:
@@ -678,6 +702,81 @@ def stock_cruise_send(cc_self, packer, cs, send_now: bool):
   if send_now:  # 50 Hz, as the ordinary GEN2 path sends it
     sends.append(mazdacan.create_acc_cmd(packer, stock, bool(stock["HOLD"]), bool(stock["RESUME"])))
   return sends, ((stock["ACCEL_CMD"] - 2000) / 200 if stock["ACC_ENABLED"] else None)
+
+
+# ---- live safe sync (bradleysinkd) ---------------------------------------------------------------------------------
+LIVE_PATH = os.path.join("/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir(), "bradley_live.json")
+# Only settings that can safely take effect while driving (not engaged, safe state).
+# MRCC_ONLY, MRCC_SNG, OPENPILOT_10, OP10_LEARNING, TIRE_CORRECTION, DRIVER_MONITORING, and GHOST_MODE require restart/reboot.
+LIVE_SAFE = frozenset({
+  LATERAL_PROFILE,
+  GEN2_LONG_TUNE,
+  CLOSE_FOLLOW,
+  STOCK_CRUISE_GESTURE,
+  STALK_EXPERIMENTAL,
+  BLENDED_FROGPILOT_STOP,
+  BRADLEY_DISPLAY,
+})
+# Profiles that share the standard StarPilot lateral pipeline (safe for parameter-only hot-update without module re-import).
+HOT_SWAP_PROFILES = frozenset({JWONG, MORETORE, FROGPILOT})
+_live_cache = {"mtime_ns": -1, "data": {}}
+
+
+def can_hot_apply(key: str, old_value, new_value) -> bool:
+  """Return whether changing key from old_value to new_value can be safely hot-applied without a restart."""
+  if key not in LIVE_SAFE:
+    return False
+  if key == LATERAL_PROFILE:
+    return old_value in HOT_SWAP_PROFILES and new_value in HOT_SWAP_PROFILES
+  return True
+
+
+def load_live() -> dict:
+  """Read live-applied overrides written by bradleysinkd, cached by mtime_ns."""
+  try:
+    st = os.stat(LIVE_PATH)
+  except OSError:
+    _live_cache["mtime_ns"] = -1
+    _live_cache["data"] = {}
+    return {}
+  if st.st_mtime_ns != _live_cache["mtime_ns"]:
+    try:
+      with open(LIVE_PATH) as f:
+        data = json.load(f)
+      _live_cache["data"] = data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+      _live_cache["data"] = {}
+    _live_cache["mtime_ns"] = st.st_mtime_ns
+  return _live_cache["data"]
+
+
+def live_value(key: str, default):
+  data = load_live()
+  return data.get(key, default)
+
+
+def apply_live(key: str, value) -> None:
+  """Atomically publish a live-safe Bradley setting override for consumer processes."""
+  if key not in LIVE_SAFE:
+    raise ValueError(f"setting {key!r} is not live-safe")
+  data = dict(load_live())
+  data[key] = value
+  tmp = f"{LIVE_PATH}.{os.getpid()}.tmp"
+  with open(tmp, "w") as f:
+    json.dump(data, f)
+    f.flush()
+  os.replace(tmp, LIVE_PATH)
+  _live_cache["mtime_ns"] = -1  # force refresh on next read in this process
+
+
+def clear_live() -> None:
+  _live_cache["mtime_ns"] = -1
+  _live_cache["data"] = {}
+  try:
+    if os.path.exists(LIVE_PATH):
+      os.remove(LIVE_PATH)
+  except OSError:
+    pass
 
 
 def driver_monitoring_policy() -> str:

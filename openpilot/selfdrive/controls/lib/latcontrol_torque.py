@@ -80,6 +80,7 @@ class LatControlTorque(LatControl):
     self.update_limits()
     from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
     self.bradley_frogpilot = bradley_frogpilot.create(self, CP, dt)  # Bradley's menu: Advanced FrogPilot controller
+    self._bradley_live_profile = None
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
     self.lat_accel_request_buffer = deque([0.0] * self.lat_accel_request_buffer_len, maxlen=self.lat_accel_request_buffer_len)
@@ -132,6 +133,15 @@ class LatControlTorque(LatControl):
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
     if self.bradley_frogpilot is not None:  # Bradley's menu: Advanced FrogPilot replaces the whole torque path
       return self.bradley_frogpilot.update(active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay)
+    if not active and self.CP.brand == 'mazda':  # bradleysinkd live safe profile hot-swap
+      from opendbc.car.mazda import bradley as _bradley
+      live_profile = _bradley.live_value(_bradley.LATERAL_PROFILE, None)
+      if live_profile in _bradley.HOT_SWAP_PROFILES and live_profile != self._bradley_live_profile:
+        baseline = _bradley.profile_baseline(live_profile)
+        self.torque_params.latAccelFactor = baseline["lat_accel_factor"]
+        self.torque_params.friction = baseline["friction"]
+        self._bradley_live_profile = live_profile
+        self.update_limits()
     self.flm_surface = self.flm_source.sample(active=active, speed=CS.vEgo)
     if self.manual_flm_effects is not None:
       self.manual_flm_effects.begin_frame()

@@ -20,6 +20,7 @@ from opendbc.car.mazda import bradley
 ROOT = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
 BOOT_PATH = os.path.join(ROOT, "bradley_applied_boot.json")
 DRIVE_PATH = os.path.join(ROOT, "bradley_applied_drive.json")
+SINK_PATH = os.path.join(ROOT, "bradley_sink_status.json")
 BOOT_KEYS = (bradley.GHOST_MODE,)
 DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY, bradley.MRCC_SNG,
               bradley.TIRE_CORRECTION, bradley.BRADLEY_DISPLAY, bradley.CLOSE_FOLLOW,
@@ -27,8 +28,9 @@ DRIVE_KEYS = (bradley.LATERAL_PROFILE, bradley.GEN2_LONG_TUNE, bradley.MRCC_ONLY
               bradley.BLENDED_FROGPILOT_STOP, bradley.DRIVER_MONITORING, bradley.OPENPILOT_10, bradley.OP10_LEARNING)
 CARD_MODULE = b"openpilot.selfdrive.car.card"
 
-CURRENT, NEXT_DRIVE, RESTART, REBOOT = "current", "next_drive", "restart", "reboot"
-COLORS = {CURRENT: (51, 171, 76), NEXT_DRIVE: (51, 171, 76), RESTART: (218, 175, 40), REBOOT: (226, 64, 64)}
+CURRENT, NEXT_DRIVE, PENDING, RESTART, REBOOT = "current", "next_drive", "pending", "restart", "reboot"
+COLORS = {CURRENT: (51, 171, 76), NEXT_DRIVE: (51, 171, 76), PENDING: (218, 175, 40),
+          RESTART: (218, 175, 40), REBOOT: (226, 64, 64)}
 
 LONG_MODE_NAMES = {0: "Blended / openpilot", 2: "MRCC", 3: "MRCC S&G"}
 NAMES = {
@@ -76,10 +78,48 @@ def record_boot() -> None:
 def record_drive(fingerprint: str = "") -> None:
   """card, at drive start: the drive-level settings these onroad processes run with, and which car this is."""
   try:
+    bradley.clear_live()
+    clear_sink_state()
     settings = bradley.load()
     _write(DRIVE_PATH, {**{k: settings[k] for k in DRIVE_KEYS}, "car": str(fingerprint), "pid": os.getpid(),
                         "t": time.time()})  # noqa: TID251 wall-clock
   except Exception:
+    pass
+
+
+def load_drive() -> dict | None:
+  """Return the currently recorded drive settings dict, or None if missing."""
+  return _read(DRIVE_PATH)
+
+
+def record_drive_partial(current: dict) -> None:
+  """Update the drive mirror with live-applied settings while preserving card metadata (car, pid)."""
+  try:
+    existing = _read(DRIVE_PATH) or {}
+    merged = {**existing, **current, "t": time.time()}  # noqa: TID251 wall-clock
+    _write(DRIVE_PATH, merged)
+    clear_sink_state()
+  except Exception:
+    pass
+
+
+def record_partial_skip(why: str, keys: tuple[str, ...] = ()) -> None:
+  """Record why bradleysinkd deferred live-safe changes (for yellow pending UI status)."""
+  try:
+    _write(SINK_PATH, {"reason": str(why), "keys": list(keys), "t": time.time()})  # noqa: TID251 wall-clock
+  except Exception:
+    pass
+
+
+def read_sink_skip() -> dict | None:
+  return _read(SINK_PATH)
+
+
+def clear_sink_state() -> None:
+  try:
+    if os.path.exists(SINK_PATH):
+      os.remove(SINK_PATH)
+  except OSError:
     pass
 
 
@@ -193,6 +233,13 @@ def status(onroad: bool) -> Status:
       return Status(CURRENT, "openpilot is starting", notes=tuple(notes))
     changes = drive_changes(current, drive)
     if changes or notes:
+      changed_keys = [k for k in DRIVE_KEYS if k in drive and drive[k] != current[k]]
+      all_hot = bool(changed_keys) and all(bradley.can_hot_apply(k, drive[k], current[k]) for k in changed_keys)
+      skip = read_sink_skip()
+      if all_hot and not notes and skip and skip.get("reason"):
+        return Status(PENDING, f"Pending live sync ({skip['reason']})", tuple(changes), (f"pending: {skip['reason']}",))
+      if all_hot and not notes:
+        return Status(PENDING, "Pending live sync", tuple(changes), ("pending: waiting for safe state",))
       return Status(RESTART, "Restart needed", tuple(changes), tuple(notes))
     return Status(CURRENT, "Everything current")
   changes = drive_changes(current, drive or {})
