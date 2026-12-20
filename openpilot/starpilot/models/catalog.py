@@ -14,11 +14,6 @@ RETIRED_CRUMBLY_SHA256 = {
   "77a61c43cbd093f93626817a0b8c290116a01d562396bd2d18988308740e7c08",
   "c1d8adad5f364cd0dc347946acf912f1f71ed45633fa9fba67a21a3201fd6805",
 }
-SCARAB_MODEL_ID = "scarab"
-SCARAB_VERSION = "v16"
-SCARAB_ONNX_NAME = "driving_supercombo.onnx"
-SCARAB_ONNX_PATH = "openpilot/selfdrive/modeld/models/driving_supercombo.onnx"
-SCARAB_ONNX_SHA256 = "586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c"
 GENERATION = "v26"
 MANIFEST_VERSION = 27
 COMPILER_REVISION = "9d0446a4ba8a532c8b674fb6ad795af015cd9dcf"
@@ -54,10 +49,8 @@ BUNDLED = (
 
 CATALOG = BUNDLED + tuple(ModelEntry(
   model_id=m["id"], name=m["name"],
-  source_sha256=(DEFAULT_SMALL_SHA256 if m["id"] == DEFAULT_SMALL else
-                 SCARAB_ONNX_SHA256 if m["id"] == SCARAB_MODEL_ID else ""),
-  source_path=("openpilot/selfdrive/modeld/models/ch3_driving_tinygrad.pkl" if m["id"] == DEFAULT_SMALL else
-               SCARAB_ONNX_PATH if m["id"] == SCARAB_MODEL_ID else ""),
+  source_sha256=DEFAULT_SMALL_SHA256 if m["id"] == DEFAULT_SMALL else "",
+  source_path="openpilot/selfdrive/modeld/models/ch3_driving_tinygrad.pkl" if m["id"] == DEFAULT_SMALL else "",
   compiler_revision=COMPILER_REVISION, artifact_abi=m.get("artifact_format", ARTIFACT_ABI), selectable=True,
   version=m["version"], uses_external_gpu=bool(m.get("uses_external_gpu", False)),
 ) for m in json.loads(CATALOG_PATH.read_text())["models"])

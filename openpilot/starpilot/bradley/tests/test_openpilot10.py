@@ -323,7 +323,7 @@ def menu_rows(monkeypatch):
   monkeypatch.setattr(menu, "toggle_item", lambda t, d, state, **kw: Row(t, d, initial_state=state, **kw))
   monkeypatch.setattr(menu, "multiple_button_item", Row)
   monkeypatch.setattr(menu, "button_item", lambda t, text, d, **kw: Row(t, d, **kw))
-  for name in ("status_item", "scarab_item", "BradleyGuide", "LearnedTuneView"):
+  for name in ("status_item", "BradleyGuide", "LearnedTuneView"):
     monkeypatch.setattr(menu, name, lambda: Row(""))
   monkeypatch.setattr(menu, "text_item", lambda t, value, d: Row(t, d))
   monkeypatch.setattr(menu, "_request_restart", lambda: None)

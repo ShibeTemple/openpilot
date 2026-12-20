@@ -361,7 +361,9 @@ def test_openpilot10_profile_drives_its_own_selection_and_never_probes_a_chestnu
   manager.ROOT = Path("/test-models")
   manager.resolve_runtime = Mock(side_effect=AssertionError("StarPilot's model choice used"))
   manager.requested_runtime_id = Mock(side_effect=AssertionError("StarPilot's model choice used"))
-  manager.resolve_openpilot10_runtime = Mock(return_value=SimpleNamespace(small_id="scarab", allow_big=False, big_path=None))
+  from openpilot.starpilot.bradley import openpilot10
+  selection = SimpleNamespace(small_id="ch3", allow_big=False, big_path=None)
+  monkeypatch.setattr(openpilot10, "model_selection", lambda: selection)
   monkeypatch.setitem(sys.modules, manager.__name__, manager)
   body = main_body()
   start = next(i for i, node in enumerate(body) if isinstance(node, ast.ImportFrom) and node.module == manager.__name__)
@@ -371,7 +373,7 @@ def test_openpilot10_profile_drives_its_own_selection_and_never_probes_a_chestnu
                "Params": Mock, "os": SimpleNamespace(getenv=lambda key: None), "openpilot10": True,
                "jetlink_adapter": SimpleNamespace(link_on=forbidden)}
   execute(body[start:end], env)
-  assert env["requested_model_id"] == "scarab" and env["CHESTNUT"] is False and env["laboratory_request"] is None
+  assert env["requested_model_id"] == "ch3" and env["CHESTNUT"] is False and env["laboratory_request"] is None
 
 
 def test_recovery_child_resolves_small_without_randomizer_or_amd(monkeypatch):

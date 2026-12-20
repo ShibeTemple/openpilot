@@ -3,7 +3,8 @@ everything between the camera and the car, with no StarPilot or older rules in b
 
 While it is on, these processes run upstream's code instead of this tree's: controlsd (controls loop, steering and
 gas/brake controllers), plannerd (planner and lead-car MPC), radard (lead detection), dmonitoringd (driver monitoring
-policy), and modeld's action timing and lane-change helper, with Scarab as the model. What stays this tree's is what
+policy), and modeld's action timing and lane-change helper. Its model, Scarab, is comma's release name for Crumbly
+Cheddar, StarPilot's built-in model (commaai/openpilot #39636, "model rename"), so that is what drives. What stays this tree's is what
 upstream has no version of for this car or device: the Mazda CX-30 car code and its tune (upstream does not support
 the CX-30), the panda safety firmware, the model runtime, the comma 3 process placement, selfdrived (engagement and
 alerts) and the estimators (calibration, locationd, paramsd, lagd). Switched on by opendbc/car/mazda/bradley.py
@@ -34,3 +35,14 @@ def selected(params, *, block: bool = True) -> bool:
   if raw is None:
     return False
   return messaging.log_from_bytes(raw, car.CarParams).carFingerprint == bradley.CAR.MAZDA_CX_30
+
+
+def model_selection():
+  """The built-in Crumbly Cheddar (Scarab) and nothing else: no saved choice, randomizer, Laboratory or big model."""
+  from openpilot.starpilot.models import manager
+  path = manager.shipped_default()
+  if path is None:
+    raise manager.ModelError("Shipped Crumbly Cheddar is missing or corrupt; reinstall the validated model package")
+  model = manager.DEFAULT_SMALL
+  return manager.RuntimeSelection(model, path, manager.catalog()[model]["version"], "", None, "current", False,
+                                  manager.DEFAULT_SMALL_SHA256, None)

@@ -359,7 +359,7 @@ def main(demo=False):
   receipt_owner = ModelReceiptOwner(report=lambda reason: cloudlog.warning("modeld load identity unavailable: %s", reason))
   receipt_owner.start()
 
-  # Bradley's menu: the openpilot 1.0 profile drives Scarab alone, with upstream's action timing and lane changes
+  # Bradley's menu: the openpilot 1.0 profile drives its own model alone, with upstream's action timing and lane changes
   from openpilot.starpilot.bradley.openpilot10 import selected as openpilot10_selected
   openpilot10 = not demo and openpilot10_selected(Params())
   from openpilot.starpilot.models.manager import resolve_runtime, requested_runtime_id
@@ -368,8 +368,8 @@ def main(demo=False):
     chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected()))
   recovery_small_only = os.getenv("STARPILOT_MODELD_RECOVERY_SMALL_ONLY") == "1"
   if openpilot10:
-    from openpilot.starpilot.models.manager import resolve_openpilot10_runtime
-    selection = resolve_openpilot10_runtime()
+    from openpilot.starpilot.bradley.openpilot10 import model_selection
+    selection = model_selection()
     requested_model_id = selection.small_id
   else:
     selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)

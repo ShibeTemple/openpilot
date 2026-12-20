@@ -57,16 +57,6 @@ def sha256_file(path: Path) -> str:
   return digest.hexdigest()
 
 
-def _die_with_parent() -> None:
-  """Linux: a background compile (scarab_buildd) must not outlive it on the GPU once the car starts."""
-  try:
-    import ctypes
-    import signal
-    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
-  except (AttributeError, OSError):
-    pass
-
-
 def compile_env(gpu: bool = False) -> dict[str, str]:
   env = dict(os.environ)
   env["PYTHONPATH"] = os.pathsep.join((str(REPO_ROOT), str(REPO_ROOT / "tinygrad_repo"), env.get("PYTHONPATH", "")))
@@ -146,8 +136,7 @@ def main(argv=None):
                "--image-history-pipeline", args.image_history_pipeline, *source_args]
     if args.frame_skip is not None:
       command += ["--frame-skip", str(args.frame_skip)]
-    subprocess.run(command, cwd=REPO_ROOT, env=env, check=True,
-                   preexec_fn=_die_with_parent if os.environ.get("MODEL_COMPILER_DIE_WITH_PARENT") == "1" else None)
+    subprocess.run(command, cwd=REPO_ROOT, env=env, check=True)
     if {path.name: sha256_file(path) for path in sources} != before:
       raise ValueError("ONNX source changed during compilation")
     revision = bank_compiler_revision()

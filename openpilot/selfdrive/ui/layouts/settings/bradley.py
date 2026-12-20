@@ -159,7 +159,8 @@ STATUS_DESCRIPTION = (
 MODES = tuple((key, bradley.MODE_LABELS[key]) for key in bradley.DRIVE_MODES)
 MODE_DESCRIPTION = (
   "What drives the car. openpilot steers in all of them." +
-  "<ul><li><b>OP 1.0:</b> openpilot 1.0's own code with the Scarab model and no StarPilot rules: its controls, planner, " +
+  "<ul><li><b>OP 1.0:</b> openpilot 1.0's own code and model (Scarab, the release name of StarPilot's built-in " +
+  "Crumbly Cheddar) with no StarPilot rules: its controls, planner, " +
   "lead-car detection, lane changes (blinker, then nudge the wheel) and gas and brake at all times. It takes the most " +
   "cautious of the model, the lead car (1.45 s behind in Standard and Relaxed, 1.25 s in Aggressive) and your set speed; " +
   "experimental mode makes no difference. Off while it runs: StarPilot's speed limits, curve and forced-stop rules, " +
@@ -323,61 +324,6 @@ def status_item() -> ListItem:
   item = ListItem(title=lambda: tr("Settings: ") + tr(current_status().title), description=lambda: tr(STATUS_DESCRIPTION),
                   action_item=action)
   item.bradley_row = _status_row
-  return item
-
-
-# ---- Scarab compile: status, progress and START NOW (starpilot/models/scarab_build.py) -----------------------------
-SCARAB_DESCRIPTION = (
-  "Scarab, openpilot 1.0's driving model, has to be compiled for your comma's GPU once after each install or update. " +
-  "That happens in the background with the car off, about 3 minutes after the comma starts; START NOW skips the wait. " +
-  "It stops if the car starts and carries on the next time the car is off. Until it is ready, Cheddar drives." +
-  "<ul><li><b>Yellow:</b> waiting or compiling, with its progress</li>" +
-  "<li><b>Green:</b> ready; it becomes the driving model unless you picked another one</li>" +
-  "<li><b>Red:</b> it failed. It tries at most twice by itself, so a bad compile can never keep restarting the " +
-  "comma; RETRY tries once more.</li></ul>")
-SCARAB_COLORS = {"green": applied.COLORS[applied.CURRENT], "yellow": applied.COLORS[applied.RESTART],
-                 "red": applied.COLORS[applied.REBOOT]}
-_scarab_cache = {"t": -10.0, "onroad": None, "status": None}
-
-
-def scarab_status():
-  from openpilot.selfdrive.ui.ui_state import ui_state
-  from openpilot.starpilot.models import scarab_build
-  onroad = bool(ui_state.started)
-  now = time.monotonic()
-  if now - _scarab_cache["t"] > 1.0 or _scarab_cache["onroad"] != onroad:  # rows are read every frame
-    try:
-      from openpilot.starpilot.models.manager import compiled_scarab
-      _scarab_cache["status"] = scarab_build.ui_status(onroad=onroad, compiled=compiled_scarab() is not None)
-    except Exception:
-      cloudlog.exception("bradley menu: Scarab status failed")
-      _scarab_cache["status"] = scarab_build.UiStatus("red", "Status unavailable", "", False, "START NOW")
-    _scarab_cache["t"], _scarab_cache["onroad"] = now, onroad
-  return _scarab_cache["status"]
-
-
-def _start_scarab() -> None:
-  if not scarab_status().can_start:
-    return
-  from openpilot.starpilot.models import scarab_build
-  try:
-    scarab_build.request_start()
-  except OSError:
-    cloudlog.exception("bradley menu: Scarab START NOW failed")
-  _scarab_cache["t"] = -10.0
-
-
-def _scarab_row(row):
-  """Large settings adapter: progress as the row's second line, tinted by state."""
-  s = scarab_status()
-  return replace(row, value=s.detail, accent=SCARAB_COLORS[s.level])
-
-
-def scarab_item() -> ListItem:
-  item = button_item(lambda: tr("Scarab Model: ") + tr(scarab_status().title), lambda: tr(scarab_status().button),
-                     lambda: tr(SCARAB_DESCRIPTION), callback=_start_scarab, enabled=lambda: scarab_status().can_start)
-  item.action_item.set_value(lambda: scarab_status().detail)
-  item.bradley_row = _scarab_row
   return item
 
 
@@ -813,7 +759,6 @@ def bradley_menu_items() -> list:
     _choice_row(lambda: _title(bradley.DRIVER_MONITORING), lambda: _description(bradley.DRIVER_MONITORING, DM_DESCRIPTION),
                 DM_POLICIES, saved(bradley.DRIVER_MONITORING), lambda v: bradley.save(bradley.DRIVER_MONITORING, v), 230,
                 "monitoring.png"),
-    scarab_item(),
   ]
   for title, icon, description, keys in GROUPS:
     items.append(_group_row(title, icon, description, keys, extra=(learned, reset) if title == STEERING else ()))

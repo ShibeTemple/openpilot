@@ -331,15 +331,17 @@ def test_lane_change_is_upstreams_nudge_and_never_automatic():
   assert DH.auto_status == "manualRequired"
 
 
-def test_profile_drives_scarab_once_compiled(monkeypatch, tmp_path):
+def test_profile_drives_the_built_in_model_whatever_is_saved(monkeypatch, tmp_path):
+  from openpilot.starpilot.bradley.openpilot10 import model_selection
   from openpilot.starpilot.models import manager
-  monkeypatch.setattr(manager, "compiled_scarab", lambda: None)
-  waiting = manager.resolve_openpilot10_runtime()
-  assert waiting.small_id == manager.DEFAULT_SMALL and not waiting.allow_big
-  pkl = tmp_path / "scarab.pkl"
-  monkeypatch.setattr(manager, "compiled_scarab", lambda: (pkl, "ab" * 32, {}))
-  ready = manager.resolve_openpilot10_runtime()
-  assert (ready.small_id, ready.small_path, ready.allow_big) == (manager.SCARAB_MODEL_ID, pkl, False)
+  # a comma that had the locally compiled Scarab selected: the same model is built in as Crumbly Cheddar
+  manager.atomic_json(tmp_path / "preferences.json", {"small": "scarab", "big": "", "scarabDefaultApplied": True})
+  starpilot = manager.resolve_runtime(False, root=tmp_path)
+  ours = model_selection()
+  assert ours.small_path.is_file() and not ours.allow_big
+  assert (ours.small_id, ours.small_path, ours.small_version, ours.small_sha256) == (
+    starpilot.small_id, starpilot.small_path, starpilot.small_version, starpilot.small_sha256) == (
+    manager.DEFAULT_SMALL, manager.shipped_default(), "v16", manager.DEFAULT_SMALL_SHA256)
 
 
 def test_action_timing_is_upstreams():
