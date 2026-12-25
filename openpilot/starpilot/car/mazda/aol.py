@@ -1,5 +1,6 @@
 from opendbc.car import structs
 from opendbc.car.mazda.stock_aol import native_param_supported, qualified, temporary_restriction
+from opendbc.car.mazda.values import CAR
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 from openpilot.starpilot.car.mazda.stock_intent import MazdaStockCardIntent
 
@@ -32,6 +33,14 @@ def ordinary_axis_request_allowed(cp, state):
 
 def retain_on_native_denial(cp, native, state):
   return temporary_restriction(cp, state)
+
+
+def early_native_long_withdrawal_supported(cp):
+  """CX-30: Panda drops LONG on the cruise-off frame but keeps its independent LAT grant.
+
+  Panda status is published at 10 Hz, so it can arrive before the host has parsed the same frame.
+  """
+  return bool(cp.carFingerprint == CAR.MAZDA_CX_30 and cp.openpilotLongitudinalControl and qualified(cp, marked_only=True))
 
 
 def create_intent(cp, settings):

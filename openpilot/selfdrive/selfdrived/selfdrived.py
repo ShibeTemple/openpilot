@@ -2255,9 +2255,11 @@ class SelfdriveD:
     from opendbc.car.volkswagen.long_aol import qualified as volkswagen_long_qualified
     from opendbc.car.volkswagen.pq_aol import qualified as volkswagen_pq_qualified
     from openpilot.starpilot.car.toyota.aol import qualified as toyota_aol_qualified
+    from openpilot.starpilot.car.mazda.aol import early_native_long_withdrawal_supported as mazda_early_withdrawal
     toyota_longitudinal = bool(self.CP.brand == 'toyota' and self.CP.openpilotLongitudinalControl and
                               toyota_aol_qualified(self.CP, marked_only=True))
-    steering_override_allowed = (ordinary_ford or toyota_longitudinal or self.CP.brand == 'hyundai' or
+    mazda_longitudinal = mazda_early_withdrawal(self.CP)
+    steering_override_allowed = (ordinary_ford or toyota_longitudinal or mazda_longitudinal or self.CP.brand == 'hyundai' or
                                  volkswagen_long_qualified(self.CP, marked_only=True) or
                                  self.CP.openpilotLongitudinalControl and volkswagen_pq_qualified(self.CP, marked_only=True))
     # Paused Ford steering has no LAT grant to retain. The same ordinary
@@ -2320,7 +2322,7 @@ class SelfdriveD:
     return bool(ordinary_ford or honda_aol_qualified(self.CP, marked_only=True) or
                 gm_native_accepts_cp(self.CP, native.safetyModel, native.safetyParam) or
                 early_native_long_withdrawal_supported(self.CP) or
-                toyota_longitudinal or
+                toyota_longitudinal or mazda_longitudinal or
                 not native.pandaInventory[owners[0]].controlsAllowed and
                 not self.sm['pandaStates'][owners[0]].controlsAllowed)
 
