@@ -239,7 +239,7 @@ How the comma reaches a tailnet-only name:
   connects to that address through Tailscale.
 - **Fallback:** if the lookup fails, pair with `https://<server's 100.x address>` instead.
 
-From then on the comma syncs whenever the car is off or in Park and the server is reachable. **SYNC** on the same screen syncs
+From then on the comma syncs whenever the car is off or openpilot is not engaged, and the server is reachable. **SYNC** on the same screen syncs
 right away. **Ghost mode** (same screen, on by default) keeps the comma away from every comma.ai server.
 
 ### How the comma trusts the certificate

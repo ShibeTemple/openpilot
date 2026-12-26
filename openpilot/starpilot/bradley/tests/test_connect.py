@@ -4,8 +4,7 @@ import stat
 
 import pytest
 
-from opendbc.car import structs
-
+from openpilot.cereal import custom, log
 from openpilot.starpilot.bradley import steerwatchd
 from openpilot.starpilot.bradley.connect import config, daemon
 
@@ -423,11 +422,10 @@ def test_only_other_sites_still_says_so(store, monkeypatch):
 
 class Sm(dict):
   """SubMaster as the daemon uses it; on_update plays the car changing while a file is being sent."""
-  def __init__(self, started, gear="park", enabled=False, standstill=True, metered=False, network="wifi"):
-    from openpilot.cereal import log
+  def __init__(self, started, enabled=False, steering=False, metered=False, network="wifi"):
     device = log.DeviceState.new_message(started=started, networkType=network, networkMetered=metered)
-    super().__init__(deviceState=device, carState=structs.CarState(gearShifter=gear, standstill=standstill).as_reader(),
-                     selfdriveState=log.SelfdriveState.new_message(enabled=enabled))
+    super().__init__(deviceState=device, selfdriveState=log.SelfdriveState.new_message(enabled=enabled),
+                     aolAxisState=custom.AolAxisState.new_message(lateralActive=steering))
     self.seen = self.alive = self.valid = dict.fromkeys(self, True)
     self.on_update = lambda: None
 
@@ -437,22 +435,21 @@ class Sm(dict):
 
 @pytest.mark.parametrize("car, allowed", [
   ({"started": False}, True), ({"started": True}, True),
-  ({"started": False, "gear": "unknown", "standstill": False}, True),  # car off: carState no longer says anything
-  ({"started": True, "gear": "drive"}, False), ({"started": True, "gear": "reverse"}, False),
-  ({"started": True, "gear": "neutral"}, False), ({"started": True, "gear": "unknown"}, False),
-  ({"started": True, "standstill": False}, False), ({"started": True, "enabled": True}, False),
+  ({"started": False, "enabled": True, "steering": True}, True),  # car off: the last drive's state says nothing
+  ({"started": True, "enabled": True}, False), ({"started": True, "steering": True}, False),
   ({"started": True, "metered": True}, False), ({"started": False, "metered": True}, False),
   ({"started": True, "network": "cell4G"}, False)])
-def test_syncs_only_with_the_car_off_or_parked_on_unmetered_wifi(car, allowed):
+def test_syncs_only_with_the_car_off_or_not_engaged_on_unmetered_wifi(car, allowed):
   assert daemon.may_sync(Sm(**car))[0] is allowed
 
 
 @pytest.mark.parametrize("check", ["seen", "alive", "valid"])
-@pytest.mark.parametrize("service", ["carState", "selfdriveState"])
-def test_not_knowing_the_gear_or_engagement_counts_as_driving(check, service):
+@pytest.mark.parametrize("service", ["selfdriveState", "aolAxisState"])
+def test_not_knowing_the_engagement_counts_as_engaged(check, service):
   sm = Sm(started=True)
   setattr(sm, check, {**getattr(sm, check), service: False})
-  assert not daemon.may_sync(sm)[0]
+  # No axis state at all means Always On Lateral is not running; one that went stale or invalid is unknown.
+  assert daemon.may_sync(sm)[0] is (check == "seen" and service == "aolAxisState")
 
 
 def test_inventory_leaves_the_drive_in_progress_for_later(store, monkeypatch, tmp_path):
@@ -470,8 +467,8 @@ def test_inventory_leaves_the_drive_in_progress_for_later(store, monkeypatch, tm
   assert len(daemon.inventory(str(root))["segments"]) == 3
 
 
-@pytest.mark.parametrize("leaves_park", [False, True])
-def test_shifting_out_of_park_stops_an_upload_partway(monkeypatch, tmp_path, leaves_park):
+@pytest.mark.parametrize("engages", [False, True])
+def test_engaging_stops_an_upload_partway(monkeypatch, tmp_path, engages):
   """Through requests and a real socket: the whole file with its length, or an abort long before its end."""
   import threading
   from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -497,14 +494,14 @@ def test_shifting_out_of_park_stops_an_upload_partway(monkeypatch, tmp_path, lea
 
   def on_update():
     updates.append(1)
-    if leaves_park and len(updates) == 5:
-      sm["carState"] = structs.CarState(gearShifter="drive", standstill=True).as_reader()
+    if engages and len(updates) == 5:
+      sm["aolAxisState"] = custom.AolAxisState.new_message(lateralActive=True)
   sm.on_update = on_update
   client = daemon.Client({"server": f"http://127.0.0.1:{server.server_port}", "token": "t"})
   try:
     with open(tmp_path / "rlog.zst", "rb") as f:
-      if leaves_park:
-        with pytest.raises(daemon.Paused, match="parked"):
+      if engages:
+        with pytest.raises(daemon.Paused, match="steering"):
           client.request("PUT", "/upload", data=daemon.GuardedFile(f, sm))
       else:
         assert client.request("PUT", "/upload", data=daemon.GuardedFile(f, sm)).status_code == 200
@@ -513,4 +510,4 @@ def test_shifting_out_of_park_stops_an_upload_partway(monkeypatch, tmp_path, lea
     client.session.close()
     server.shutdown()
     server.server_close()
-  assert (got["bytes"] < size // 2) is leaves_park
+  assert (got["bytes"] < size // 2) is engages

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Bradley Connect: bradley_connectd. Syncs drives to your server over unmetered Wi-Fi or Ethernet, with the car off or parked.
+"""Bradley Connect: bradley_connectd. Syncs drives to your server over unmetered Wi-Fi or Ethernet, with the car off or openpilot
+not engaged.
 
-Every minute (or right away after SYNC in Network > Advanced), and only while the car is off, or on but in Park, standing
-still and with openpilot not engaged (parked_ok). It runs all the time but does nothing else meanwhile: leaving Park stops
-an upload partway, and the drive in progress is left for later.
+Every minute (or right away after SYNC in Network > Advanced), and only while the car is off, or on with openpilot neither
+engaged nor steering (disengaged_ok). It runs all the time but does nothing else meanwhile: engaging stops an upload partway,
+and the drive in progress is left for later.
   1. hello: version, settings, Ghost Mode, free space, and each tune's learned values
   2. inventory: every finished segment and its files, and each drive's steering-watch file
   3. uploads what the server asks for, in its order (qlogs, then qcamera, then rlogs, newest drives first; full video
@@ -430,25 +431,25 @@ def network_ok(sm) -> tuple[bool, str]:
   return True, ""
 
 
-def parked_ok(sm) -> tuple[bool, str]:
-  """The car is off, or on but parked: in Park, standing still, openpilot not engaged. Unsure counts as driving."""
+def disengaged_ok(sm) -> tuple[bool, str]:
+  """The car is off, or on with openpilot neither engaged nor steering (Always On Lateral). Unsure counts as engaged."""
   if not sm["deviceState"].started:
     return True, ""
-  from opendbc.car.structs import CarState
-  if not all(sm.seen[s] and sm.alive[s] and sm.valid[s] for s in ("carState", "selfdriveState")):
+  known = [s for s in ("selfdriveState", "aolAxisState") if s == "selfdriveState" or sm.seen[s]]  # no axis: no AOL
+  if not all(sm.seen[s] and sm.alive[s] and sm.valid[s] for s in known):
     return False, "paused while the car is on"
-  cs, ss = sm["carState"], sm["selfdriveState"]
+  ss = sm["selfdriveState"]
   if ss.enabled or ss.active:
     return False, "paused while openpilot is engaged"
-  if cs.gearShifter != CarState.GearShifter.park or not cs.standstill:
-    return False, "paused until parked"
+  if "aolAxisState" in known and (sm["aolAxisState"].lateralActive or sm["aolAxisState"].longitudinalActive):
+    return False, "paused while openpilot is steering"
   return True, ""
 
 
 def may_sync(sm) -> tuple[bool, str]:
   if not sm.seen["deviceState"]:
     return False, "starting"
-  ok, why = parked_ok(sm)
+  ok, why = disengaged_ok(sm)
   return network_ok(sm) if ok else (ok, why)
 
 
@@ -460,7 +461,7 @@ def route_in_progress(sm) -> str:
 
 
 class Paused(Exception):
-  """The car left Park, openpilot engaged or the network changed during an upload."""
+  """openpilot engaged or started steering, or the network changed during an upload."""
 
 
 class GuardedFile:
@@ -538,7 +539,7 @@ def main() -> None:
   except OSError:
     pass
   # wakes at deviceState's 2 Hz; the others are only looked at
-  sm = messaging.SubMaster(["deviceState", "carState", "selfdriveState"], poll="deviceState")
+  sm = messaging.SubMaster(["deviceState", "selfdriveState", "aolAxisState"], poll="deviceState")
   status: dict = {"state": "idle", "message": "", "last_ok": 0.0, "sent": 0}
   next_try = 0.0
   backoff = IDLE_PERIOD
@@ -549,8 +550,8 @@ def main() -> None:
     sm.update(2000)
     now = time.monotonic()
     if sm.seen["deviceState"]:
-      ok, why = parked_ok(sm)
-      if not ok:  # driving: no files, no network, no Tailscale calls
+      ok, why = disengaged_ok(sm)
+      if not ok:  # engaged: no files, no network, no Tailscale calls
         if why != paused:
           config.write_status(**{**status, "state": "waiting", "message": why})
         paused = why

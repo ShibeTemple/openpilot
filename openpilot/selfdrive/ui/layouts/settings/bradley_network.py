@@ -35,8 +35,9 @@ GHOST_DESCRIPTION = (
   "Applies at the next reboot. Nothing is deleted on comma's side: drives uploaded before stay in your comma connect " +
   "account until you delete them there.")
 CONNECT_DESCRIPTION = (
-  "Your own server instead of comma connect (tools/bradley_connect in this branch). With the car off, or on and " +
-  "in Park with openpilot not engaged, and on unmetered Wi-Fi, the device sends it each drive: logs, the small road video, and the steering-watch counts. " +
+  "Your own server instead of comma connect (tools/bradley_connect in this branch). With the car off, or on " +
+  "with openpilot neither engaged nor steering, and on unmetered Wi-Fi, the device sends it each drive: logs, the small " +
+  "road video, and the steering-watch counts. " +
   "Full-resolution video only for drives you pick in the web app." +
   "<br><br><b>SET UP:</b> on the server, open Devices > Add device; enter the server's address here, then the code " +
   "it shows. <b>SYNC:</b> sync now instead of within a minute.")
@@ -198,7 +199,7 @@ class BradleyNetwork:
         from openpilot.starpilot.bradley.connect.daemon import pair
         try:
           cfg = pair(server, code)
-          message = tr("Paired with ") + (cfg["server_name"] or server) + tr(". Drives sync on Wi-Fi with the car off or in Park.")
+          message = tr("Paired with ") + (cfg["server_name"] or server) + tr(". Drives sync on Wi-Fi with the car off or openpilot not engaged.")
           connect_config.request_sync()
         except Exception as e:
           message = str(e)
