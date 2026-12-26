@@ -43,6 +43,49 @@ def early_native_long_withdrawal_supported(cp):
   return bool(cp.carFingerprint == CAR.MAZDA_CX_30 and cp.openpilotLongitudinalControl and qualified(cp, marked_only=True))
 
 
+class MainOffWait:
+  """CX-30: hold the lost-permission alert until the host can parse an MRCC main-off frame.
+
+  Main off makes Panda deny both axes at once, which looks like a real loss until carState catches up.
+  Outputs stay withdrawn meanwhile. A denial that main off or the driver does not explain is still reported.
+  """
+  LIMIT_NS = 50_000_000
+
+  def __init__(self, cp):
+    self.supported = early_native_long_withdrawal_supported(cp)
+    self.cp = cp
+    self.since_ns = 0
+
+  def _main_off_shaped(self, sm, state, native, session, now_ns):
+    from openpilot.starpilot.aol.transport_pause import _configured_transport_native
+
+    return bool(native is not None and native.pandaInventory and
+      native.requestedLateral and not native.lateralAllowed and not native.longitudinalAllowed and
+      state.canValid and not state.canTimeout and not state.steerFaultTemporary and not state.steerFaultPermanent and
+      not state.accFaulted and
+      _configured_transport_native(sm, self.cp, session, now_ns, native, require_longitudinal=False,
+                                   allow_restricted_lateral=True) == native)
+
+  def observe(self, sm, state, native, *, lost, user_disable, combined, session, now_ns):
+    """Return whether lost permission should be reported now."""
+    if not self.supported:
+      return lost
+    if not self.since_ns:
+      # Only a simultaneous drop of both granted axes can be main off.
+      if not (lost and combined and native is not None and native.requestedLongitudinal and state.cruiseState.available and
+              self._main_off_shaped(sm, state, native, session, now_ns)):
+        return lost
+      self.since_ns = now_ns
+      return False
+    if user_disable or not state.cruiseState.available or native is not None and native.lateralAllowed:
+      self.since_ns = 0
+      return lost
+    if not 0 <= now_ns - self.since_ns < self.LIMIT_NS or not self._main_off_shaped(sm, state, native, session, now_ns):
+      self.since_ns = 0
+      return True
+    return False
+
+
 def create_intent(cp, settings):
   return MazdaStockCardIntent(cp, settings)
 

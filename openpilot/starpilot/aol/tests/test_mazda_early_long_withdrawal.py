@@ -119,7 +119,7 @@ def test_cruise_off_keeps_lateral_without_mismatch(order, steering, button, brak
 
 
 @pytest.mark.parametrize('steering', [False, True])
-@pytest.mark.parametrize('fault', ['lateral_denied', 'rx', 'heartbeat', 'hardware_fault', 'inventory'])
+@pytest.mark.parametrize('fault', ['rx', 'heartbeat', 'hardware_fault', 'inventory'])
 def test_real_faults_remain_immediate(fault, steering):
   slot = {'rx': {'safetyRxChecksInvalid': True}, 'heartbeat': {'heartbeatLost': True},
           'hardware_fault': {'faults': 1}, 'inventory': {'safetyParam': 0}}.get(fault, {})
@@ -128,13 +128,84 @@ def test_real_faults_remain_immediate(fault, steering):
     for tick in range(10):
       axis, _, command = drive(tick, observed_state=car_state(steering=steering), steering=steering)
       assert axis.lateralActive and command.longActive
-    native = wire(sd, BASE + 100_000_000, requested_long=True, long_allowed=False, controls=False,
-                  lateral=fault != 'lateral_denied', **slot)
+    native = wire(sd, BASE + 100_000_000, requested_long=True, long_allowed=False, controls=False, lateral=False, **slot)
     axis, host, command = drive(10, observed_state=car_state(steering=steering), steering=steering,
                                 panda_controls_allowed=False, safety_message=native)
     assert EventName.controlsMismatch in sd.events.names
     assert not host.enabled and not axis.lateralActive and not axis.longitudinalActive
     assert not command.latActive and not command.longActive
+
+
+def deny_both(sd, drive, *, steering, controls=False):
+  for tick in range(10):
+    axis, _, command = drive(tick, observed_state=car_state(steering=steering), steering=steering)
+    assert axis.lateralActive and command.latActive and command.longActive
+  return wire(sd, BASE + 100_000_000, requested_long=True, long_allowed=False, controls=controls, lateral=False)
+
+
+@pytest.mark.parametrize('controls', [False, True])
+@pytest.mark.parametrize('steering', [False, True])
+@pytest.mark.parametrize('latched', [False, True])
+@pytest.mark.parametrize('lag', [1, 2, 4])
+def test_main_off_before_parsed_state_is_not_a_mismatch(lag, latched, steering, controls):
+  with ExitStack() as cleanup:
+    sd, drive = setup_callers(cleanup)
+    native = deny_both(sd, drive, steering=steering, controls=controls)
+    for tick in range(10, 20):
+      main = tick < 10 + lag
+      state = car_state(cruise=main, steering=steering)
+      state.cruiseState.available = main
+      axis, host, command = drive(tick, observed_state=state, steering=steering, latched=latched and main,
+                                  panda_controls_allowed=False, safety_message=native)
+      assert EventName.controlsMismatch not in sd.events.names, tick
+      assert not sd.aol_authority_lost
+      # Only the alert waits. Neither axis is commanded after Panda's denial.
+      assert not axis.lateralActive and not axis.longitudinalActive
+      assert not command.latActive and not command.longActive
+      assert main or not host.enabled
+
+
+@pytest.mark.parametrize('steering', [False, True])
+def test_unexplained_denial_of_both_axes_is_reported_within_50ms(steering):
+  with ExitStack() as cleanup:
+    sd, drive = setup_callers(cleanup)
+    native = deny_both(sd, drive, steering=steering)
+    for tick in range(10, 16):
+      axis, host, command = drive(tick, observed_state=car_state(steering=steering), steering=steering,
+                                  panda_controls_allowed=False, safety_message=native)
+      assert not axis.lateralActive and not axis.longitudinalActive
+      assert not command.latActive and not command.longActive
+      assert (EventName.controlsMismatch in sd.events.names) == (tick == 15), tick
+    assert sd.aol_authority_lost and not host.enabled
+
+
+@pytest.mark.parametrize('fault', ['rx', 'heartbeat', 'eps', 'can'])
+def test_fault_during_main_off_wait_is_reported_immediately(fault):
+  with ExitStack() as cleanup:
+    sd, drive = setup_callers(cleanup)
+    native = deny_both(sd, drive, steering=False)
+    drive(10, observed_state=car_state(), panda_controls_allowed=False, safety_message=native)
+    assert EventName.controlsMismatch not in sd.events.names
+    state = car_state()
+    if fault in ('rx', 'heartbeat'):
+      slot = {'rx': 'safetyRxChecksInvalid', 'heartbeat': 'heartbeatLost'}[fault]
+      native = wire(sd, BASE + 110_000_000, requested_long=True, long_allowed=False, controls=False, lateral=False, **{slot: True})
+    elif fault == 'eps':
+      state.steerFaultPermanent = True
+    else:
+      state.canTimeout = True
+    _, host, command = drive(11, observed_state=state, panda_controls_allowed=False, safety_message=native)
+    assert EventName.controlsMismatch in sd.events.names
+    assert not host.enabled and not command.latActive and not command.longActive
+
+
+def test_lateral_only_denial_is_not_deferred():
+  with ExitStack() as cleanup:
+    sd, drive = setup_callers(cleanup)
+    deny_both(sd, drive, steering=False)
+    native = wire(sd, BASE + 100_000_000, requested_long=True, long_allowed=True, controls=True, lateral=False)
+    drive(10, observed_state=car_state(), safety_message=native)
+    assert EventName.controlsMismatch in sd.events.names
 
 
 def test_persistent_denial_keeps_mismatch_counter():

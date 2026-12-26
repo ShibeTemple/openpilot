@@ -2473,6 +2473,13 @@ class SelfdriveD:
         previous.longitudinal_active and requested.desired_longitudinal and native.requestedLongitudinal and
         not native.longitudinalAllowed and not ordinary_long_withdrawal and
         not self.events.contains(ET.OVERRIDE_LONGITUDINAL)))
+      if self.CP.brand == 'mazda':
+        from openpilot.starpilot.car.mazda.aol import MainOffWait
+        if not hasattr(self, 'mazda_main_off_wait'):
+          self.mazda_main_off_wait = MainOffWait(self.CP)
+        lost_permission = self.mazda_main_off_wait.observe(self.sm, CS, native, lost=lost_permission,
+          user_disable=self.events.contains(ET.USER_DISABLE), combined=previous.lateral_active and previous.longitudinal_active,
+          session=self.aol_session_id, now_ns=now_ns)
       if not hasattr(self, 'aol_transport_pause'):
         self.aol_transport_pause = TransportPause(self.CP, self.aol_session_id)
       current_cp_identity = (self._startup_cp_identity if self.CP is getattr(self, '_startup_cp', None) else cp_identity(self.CP))
