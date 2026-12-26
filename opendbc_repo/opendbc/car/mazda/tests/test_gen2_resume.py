@@ -11,6 +11,48 @@ from openpilot.selfdrive.controls.controlsd import Controls
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 
+@pytest.mark.parametrize("blended", [False, True])
+def test_gen2_longitudinal_pid_does_not_carry_stock_acc_error_into_experimental(blended, monkeypatch):
+  monkeypatch.setenv("SIMULATION", "1")
+  with OpenpilotPrefix():
+    params = Params()
+    params.put_bool("BlendedACC", blended, block=True)
+    cp = CarInterface.get_params(CAR.MAZDA_3_2019, gen_empty_fingerprint(), [], False, False, False)
+    params.put("CarParams", cp.to_bytes(), block=True)
+    controls = Controls()
+    now = 1_000_000_000
+
+    def frame(*, experimental, target, speed):
+      nonlocal now
+      now += 10_000_000
+      state = messaging.new_message("selfdriveState", valid=True, logMonoTime=now)
+      state.selfdriveState.enabled = True
+      state.selfdriveState.experimentalMode = experimental
+      car_state = messaging.new_message("carState", valid=True, logMonoTime=now)
+      car_state.carState = structs.CarState(canValid=True, vEgo=speed, vCruise=72.)
+      plan = messaging.new_message("longitudinalPlan", valid=True, logMonoTime=now)
+      plan.longitudinalPlan.aTarget = target
+      controls.sm.update_msgs(now / 1e9, [msg.as_reader() for msg in (state, car_state, plan)])
+      cc, _ = controls.state_control()
+      assert cc.longActive
+      return cc.actuators.accel
+
+    # Stock cruise can hold speed below the openpilot target without following its acceleration request.
+    for _ in range(100):
+      frame(experimental=False, target=.5, speed=19.5)
+
+    accel = frame(experimental=True, target=0., speed=20.1)
+    if blended:
+      # Nothing is wound up. What is left is our GEN2 policy's 0.1 s error filter (gen2_longitudinal.py) fading out.
+      assert controls.LoC.pid.i == 0. and accel < .25
+      for _ in range(50):
+        accel = frame(experimental=True, target=0., speed=20.1)
+      assert abs(accel) < .01
+      assert frame(experimental=True, target=.5, speed=19.5) > .5
+    else:
+      assert accel > 0.
+
+
 def test_gen2_releases_hold_from_the_plan_with_longitudinal_active(monkeypatch):
   monkeypatch.setenv("SIMULATION", "1")
   with OpenpilotPrefix():

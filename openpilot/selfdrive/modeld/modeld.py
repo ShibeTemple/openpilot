@@ -58,6 +58,7 @@ from openpilot.starpilot.models.receipt import ModelReceiptOwner
 from openpilot.starpilot.car.volkswagen.model_smoothing import seconds as volkswagen_smoothing
 from openpilot.starpilot.car.hyundai.model_smoothing import seconds as kona_smoothing
 from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
+from openpilot.starpilot.car.mazda.ti1 import mazda_ti1_smoothing
 from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
@@ -432,6 +433,7 @@ def main(demo=False):
   from openpilot.starpilot.car.subaru.smoothing import read_frozen, seconds as subaru_smooth_seconds, filter_action
   subaru_smoothing = read_frozen(CP, params)
   kona_tau = kona_smoothing(CP)
+  mazda_ti1_tau = mazda_ti1_smoothing(CP)
   bolt_tau = bolt_smoothing(CP)
   from openpilot.starpilot.lateral import bradley_frogpilot  # Bradley's menu
   frogpilot_lateral = bradley_frogpilot.modeld_active(CP)  # Bradley's menu: Advanced FrogPilot model action
@@ -637,7 +639,7 @@ def main(demo=False):
     v_ego = max(sm["carState"].vEgo, 0.)
     subaru_tau = subaru_smooth_seconds(v_ego, subaru_smoothing)
     volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)
-    steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau
+    steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau + mazda_ti1_tau
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + steering_smoothing
     lat_delay += bradley_frogpilot.LAT_SMOOTH_SECONDS if frogpilot_lateral else 0.0  # Bradley's menu
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:

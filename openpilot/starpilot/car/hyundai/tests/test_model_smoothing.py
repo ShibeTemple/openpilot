@@ -136,7 +136,7 @@ def test_controls_and_lane_centering_use_matching_cached_delay(delay):
          'CS': SimpleNamespace(vEgo=18.), 'LAT_SMOOTH_SECONDS': 0., 'subaru_smooth_seconds': lambda *args: 0.,
          'control_maximum': lambda *args: 0., 'current_delay': lambda *args: delay, 'lane_now_ns': 1}
   nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and
-           any(isinstance(t, ast.Name) and t.id in ('kona_tau', 'lat_delay') for t in n.targets)]
+           any(isinstance(t, ast.Name) and t.id in ('kona_tau', 'raw_lat_delay', 'lat_delay') for t in n.targets)]
   lane = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign) and
               any(isinstance(t, ast.Name) and t.id == 'lane_delay' for t in n.targets) and isinstance(n.value, ast.Call))
   guard = next((n for n in ast.walk(tree) if isinstance(n, ast.If) and ast.unparse(n.test) == 'lane_delay is not None'), None)

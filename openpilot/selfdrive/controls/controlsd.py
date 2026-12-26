@@ -30,6 +30,8 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.lateral_controller_factory import create_lateral_controller
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS
+from openpilot.starpilot.car.mazda.ti1 import mazda_ti1_nnff_mode, mazda_ti1_smoothing
+from openpilot.starpilot.car.mazda.ti1_nnff import MazdaTi1Nnff
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.starpilot.car.hyundai.lateral_fault import LateralFaultLatch
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
@@ -221,9 +223,14 @@ class Controls:
                            developer_tuning=read_tuning(self.params, self.CP))
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
+    self.mazda_ti1_tau = mazda_ti1_smoothing(self.CP)
+    nnff_mode = mazda_ti1_nnff_mode(self.CP, self.params)
     self.LaC = create_lateral_controller(
-      self.CP, self.CI, DT_CTRL, mode=self.lateral_controller_selection.mode, turn_assist=self.vehicle_startup_preferences.turn_assist
+      self.CP, self.CI, DT_CTRL, mode=self.lateral_controller_selection.mode, turn_assist=self.vehicle_startup_preferences.turn_assist,
+      nnff_mode=nnff_mode,
     )
+    if isinstance(self.LaC, MazdaTi1Nnff):
+      cloudlog.info({"event": "Mazda TI1 NNFF selected", "mode": nnff_mode, "modelLoaded": self.LaC.nnff_loaded})
     self.lateral_gain_owner = create_gain_owner(self.params, self.CP, self.LaC)
     if isinstance(self.LaC, LatControlTorque):
       # Only the actual startup owner reads configuration; replay clones stay pure.
@@ -585,13 +592,19 @@ class Controls:
       # What the car was really sent: lets a vehicle policy see another system driving the pedals (CX-30 MRCC)
       from dataclasses import replace as _replace
       longitudinal_context = _replace(longitudinal_context, sent_accel=float(self.sm['carOutput'].actuatorsOutput.accel))
+    stock_acc_active = (CC.longActive and self.CP.brand == 'mazda' and
+                        longitudinal_context.experimental_mode is not True and self.params.get_bool("BlendedACC"))
+    if stock_acc_active:
+      from opendbc.car.mazda.bradley import mrcc_has_pedals  # Bradley's menu: the CX-30 measures it
+      stock_acc_active = mrcc_has_pedals(self.CP, self.LoC, longitudinal_context.sent_accel)
     pid_accel_limits = self.CI.get_pid_accel_limits(
       self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS, faster_takeoffs=longitudinal_context.faster_takeoffs)
     from opendbc.car.tesla.preap.pedal_profile import accel_limits as preap_pedal_limits
 
     pid_accel_limits = preap_pedal_limits(self.CP, CS.vEgo, getattr(self.sm['selfdriveState'].personality, 'raw', 1), pid_accel_limits)
     longitudinal_output = self.LoC.update(
-      CC.longActive or software_cruise_active, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits, context=longitudinal_context
+      CC.longActive or software_cruise_active, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits,
+      context=longitudinal_context, stock_acc_active=stock_acc_active,
     )
     actuators.accel = final_output(longitudinal_output)
     if self.longitudinal_inputs.publish_state or publish_takeoff_state or getattr(self.LoC, 'mazda_gen2_start', False):
@@ -659,8 +672,9 @@ class Controls:
     kona_tau = getattr(self, "kona_smoothing", 0.)
     from openpilot.starpilot.car.subaru.smoothing import seconds as subaru_smooth_seconds, control_maximum
 
-    lat_delay = (self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) +
-                 kona_tau + getattr(self, "bolt_smoothing", 0.))
+    raw_lat_delay = self.sm["lateralDelay"].lateralDelay
+    lat_delay = (raw_lat_delay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) +
+                 kona_tau + getattr(self, "bolt_smoothing", 0.) + getattr(self, "mazda_ti1_tau", 0.))
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
       if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:
@@ -808,8 +822,12 @@ class Controls:
     if cycle_timing is not None:
       cycle_timing.mark()
     self.LaC.turn_assist_maneuver = turn_admitted and direction * self.desired_curvature > 0.0
+    nnff_inputs = {}
+    if isinstance(self.LaC, MazdaTi1Nnff) and self.LaC.nnff_loaded and self.sm.all_checks(['modelV2']):
+      nnff_inputs = {"calibrated_pose": self.calibrated_pose, "model_data": model_v2,
+                     "raw_lateral_delay": raw_lat_delay if self.sm.all_checks(['lateralDelay']) else None}
     steer, lateral_output, lac_log = self.LaC.update(
-      CC.latActive, CS, self.VM, lp, self.steer_limited_by_safety, self.desired_curvature, curvature_limited, lat_delay
+      CC.latActive, CS, self.VM, lp, self.steer_limited_by_safety, self.desired_curvature, curvature_limited, lat_delay, **nnff_inputs
     )
     actuators.torque = float(steer)
     if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
