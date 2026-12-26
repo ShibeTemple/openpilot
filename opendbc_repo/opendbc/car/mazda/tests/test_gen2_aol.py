@@ -22,7 +22,8 @@ def cx30(experience=0):
 
 def test_the_real_cx30_params_are_the_admitted_configuration():
   cp = cx30()
-  assert cp.safetyConfigs[0].safetyParam == int(MazdaFlags.GEN2) and int(cp.flags) == int(MazdaFlags.GEN2)
+  assert cp.safetyConfigs[0].safetyParam == int(MazdaFlags.GEN2 | MazdaFlags.AOL_MAIN_HOLD)
+  assert int(cp.flags) == int(MazdaFlags.GEN2)
   assert cp.openpilotLongitudinalControl and cp.pcmCruise and not cp.dashcamOnly
   assert qualified(cp) and not qualified(cp, marked_only=True)
   assert qualified(cx30(32), marked_only=True) and qualified(cx30(32))
@@ -31,7 +32,7 @@ def test_the_real_cx30_params_are_the_admitted_configuration():
 @pytest.mark.parametrize('mutation', (
   'brand', 'passive', 'not_car', 'dashcam', 'no_pcm_cruise',
   'interceptor_word', 'bare_word', 'gen1_word', 'extra_config', 'other_model', 'experience_64', 'experience_96',
-  'manual_flag', 'extra_flag'))
+  'manual_flag', 'extra_flag', 'no_main_hold'))
 def test_every_deviation_from_the_tested_configuration_is_refused(mutation):
   cp = cx30(32)
   if mutation == 'brand':
@@ -62,6 +63,8 @@ def test_every_deviation_from_the_tested_configuration_is_refused(mutation):
     cp.flags |= int(MazdaFlags.MANUAL_TRANSMISSION)
   elif mutation == 'extra_flag':
     cp.flags |= int(MazdaFlags.NO_FSC)
+  elif mutation == 'no_main_hold':
+    cp.safetyConfigs[0].safetyParam = int(MazdaFlags.GEN2)
   assert not qualified(cp) and not qualified(cp, marked_only=True)
   assert not policy_for(cp).settings_supported and not policy_for(cp).runtime_supported
 
@@ -104,13 +107,14 @@ def test_policy_exposes_lateral_only_with_the_ordinary_ack_when_marked():
 def test_native_profile_is_exactly_the_cp_safety_word():
   cp = cx30(32)
   assert mazda_aol.native_profile_supported(MAZDA_MODEL, 0) and mazda_aol.native_profile_supported(MAZDA_MODEL, 2)
-  for word in (3, 6, 10, 65535):
+  for word in (3, 6, 10, 256, 260, 65535):
     assert not mazda_aol.native_profile_supported(MAZDA_MODEL, word)
   assert not mazda_aol.native_profile_supported(MAZDA_MODEL + 1, 2)
-  assert native_matches_cp(cp, MAZDA_MODEL, 2) and mazda_aol.native_accepts_cp(cp, MAZDA_MODEL, 2)
-  # word 0 is a supported profile, but it is not this vehicle's word
-  assert not native_matches_cp(cp, MAZDA_MODEL, 0) and not mazda_aol.native_accepts_cp(cp, MAZDA_MODEL, 0)
-  assert not native_matches_cp(cx30(0), MAZDA_MODEL, 2)  # unmarked CarParams never accept a native profile
+  assert native_matches_cp(cp, MAZDA_MODEL, 258) and mazda_aol.native_accepts_cp(cp, MAZDA_MODEL, 258)
+  # words 0 and 2 are supported profiles, but they are not this vehicle's word
+  for word in (0, 2):
+    assert not native_matches_cp(cp, MAZDA_MODEL, word) and not mazda_aol.native_accepts_cp(cp, MAZDA_MODEL, word)
+  assert not native_matches_cp(cx30(0), MAZDA_MODEL, 258)  # unmarked CarParams never accept a native profile
 
 
 def test_native_latch_rejection_and_ordinary_axis_permission_follow_the_marked_cp():

@@ -11,6 +11,7 @@ from opendbc.safety.tests.common import CANPackerSafety, make_msg
 from opendbc.safety.tests.libsafety import libsafety_py
 
 GEN2 = 2
+CX30 = GEN2 | 256  # keeps a MAIN-on grant until the host asks for it
 DRIVE, REVERSE, PARK, NEUTRAL = 4, 12, 13, 11
 OFF, READY, ENGAGED, GAS_OVERRIDE = 0, 1, 2, 4
 
@@ -231,6 +232,63 @@ class TestMazdaGen2Aol(unittest.TestCase):
     self.assertEqual(self.safety.aol_get_permission_mask(), 1)  # the edge is a fresh physical grant
     self.warm()
     self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def main_on_then_request(self, word, wait_ms, *, gear=DRIVE, brake=False, during=None, **after):
+    """MAIN OFF -> ON; the host cannot ask for lateral for wait_ms. pandad writes and reads the panda at 10 Hz."""
+    self.configure(word=word)
+    self.safety.set_aol_test_heartbeat(False)
+    self.warm(frames=30, state=OFF, gear=gear, brake=brake, request=0)
+    for tick in range(wait_ms // 10 + 60):
+      waiting = tick * 10 < wait_ms
+      fields = {'gear': gear, 'brake': brake} | (during or {} if 40 <= tick < 170 else {}) if waiting else after
+      self.frame(**fields, request=None)
+      if tick % 10 == 0 or not waiting:
+        self.safety.set_aol_test_heartbeat(not waiting)
+        self.time += 100
+        self.safety.set_timer(self.time)
+        self.safety.aol_set_host_request(0 if waiting else 1)
+      permission = self.safety.aol_get_permission_mask()
+      if waiting:
+        self.assertEqual(permission, 0)
+        self.assertFalse(self.steer(10))
+    return permission
+
+  def test_cx30_main_on_waits_for_the_host_while_main_stays_on(self):
+    for wait in (0, 200, 300, 1000, 5000):
+      for kwargs in ({}, {'brake': True}, {'gear': PARK}, {'gear': PARK, 'brake': True}):
+        with self.subTest(wait=wait, **kwargs):
+          self.assertEqual(self.main_on_then_request(CX30, wait, **kwargs), 1)
+          self.assertFalse(self.safety.get_controls_allowed())  # steering only
+    for wait, granted in ((0, 1), (200, 1), (300, 0), (1000, 0)):  # other cars keep the 300 ms limit
+      self.assertEqual(self.main_on_then_request(GEN2, wait), granted)
+
+  def test_cx30_held_main_grant_still_needs_drive_main_and_healthy_inputs(self):
+    self.assertEqual(self.main_on_then_request(CX30, 1000, gear=PARK), 1)
+    self.frame(gear=PARK)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+    self.assertEqual(self.main_on_then_request(CX30, 1000, state=OFF), 0)
+    for name, _ in SOURCES:
+      with self.subTest(lost=name):
+        self.assertEqual(self.main_on_then_request(CX30, 3000, during={'omit': name}), 0)
+    self.arm_with_main_switch()  # a fresh MAIN press is what re-arms it
+
+  def test_cx30_only_the_main_switch_is_held(self):
+    self.configure(word=CX30)
+    self.safety.set_aol_test_heartbeat(False)
+    self.warm(request=0)  # MAIN was already on: no switch edge, so engaging is an ordinary 300 ms grant
+    self.frame(state=ENGAGED, request=0)
+    self.warm(frames=40, state=ENGAGED, request=0)
+    self.safety.set_aol_test_heartbeat(True)
+    self.frame(state=ENGAGED, brake=True, request=1)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_cx30_held_grant_ends_with_the_session(self):
+    self.assertEqual(self.main_on_then_request(CX30, 1000), 1)
+    self.safety.set_aol_test_heartbeat(False)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+    self.safety.set_aol_test_heartbeat(True)
+    self.warm()
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
 
   def test_gear_other_than_drive_pauses_without_destroying_the_token(self):
     self.configure()

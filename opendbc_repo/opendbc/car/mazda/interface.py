@@ -164,6 +164,7 @@ class CarInterface(CarInterfaceBase):
       ret.deprecated.enableBsm = False
 
       if candidate == CAR.MAZDA_CX_30:
+        ret.safetyConfigs[0].safetyParam |= MazdaFlags.AOL_MAIN_HOLD.value
         # Non-stock tire size correction (2285mm vs 2179mm); bradley.apply_car_params resets to 1.0 unless TireCorrection is on.
         ret.wheelSpeedFactor = 2285 / 2179
 

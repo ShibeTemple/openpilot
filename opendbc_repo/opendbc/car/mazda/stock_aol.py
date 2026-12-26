@@ -9,7 +9,8 @@ def native_param_supported(param):
     # Gen 1 encodes the interceptor and camera/radar configuration in bits 3-6.
     no_steering_path = param & int(MazdaFlags.NO_FSC) and not param & int(MazdaFlags.TORQUE_INTERCEPTOR)
     return (param & ~0x79) == 0 and not no_steering_path
-  return param == 0 or (param & ~int(MazdaFlags.MANUAL_TRANSMISSION)) in (int(MazdaFlags.GEN2), int(MazdaFlags.GEN3))
+  return param == 0 or (param & ~int(MazdaFlags.MANUAL_TRANSMISSION)) in (
+    int(MazdaFlags.GEN2), int(MazdaFlags.GEN2 | MazdaFlags.AOL_MAIN_HOLD), int(MazdaFlags.GEN3))
 
 
 def qualified(cp, *, marked_only=False):
@@ -32,6 +33,8 @@ def qualified(cp, *, marked_only=False):
             (not fixed or bool(expected & MazdaFlags.TORQUE_INTERCEPTOR)))
   # A manually selected TI2 uses the same parser and native CAN checks as its
   # automatically identified counterpart. Require the exact generation.
+  if cp.carFingerprint == CAR.MAZDA_CX_30:
+    expected |= int(MazdaFlags.AOL_MAIN_HOLD)
   candidates = GEN2 if expected & MazdaFlags.GEN2 else GEN3
   return param == expected and cp.carFingerprint in candidates
 

@@ -6,6 +6,9 @@ static bool mazda_aol_interceptor_long = false;
 static bool mazda_aol_ti2 = false;
 static bool mazda_aol_ti1 = false;
 static bool mazda_aol_manual = false;
+// CX-30 only: a MAIN-on grant waits for the host's first request for as long as MAIN stays on.
+static bool mazda_aol_main_hold = false;
+static bool mazda_aol_main_held = false;
 static uint8_t mazda_aol_required_sources = 15U;
 static bool mazda_aol_startup_pending = true;
 static bool mazda_aol_token = false;
@@ -28,6 +31,7 @@ static uint32_t mazda_aol_accepted_ts = 0U;
 static void mazda_aol_clear(void) {
   mazda_aol_token = false;
   mazda_aol_pending = false;
+  mazda_aol_main_held = false;
   mazda_aol_session = false;
   mazda_aol_neutral = false;
   mazda_aol_buttons_neutral = false;
@@ -43,6 +47,7 @@ static void mazda_aol_reset(void) {
   mazda_aol_ti2 = false;
   mazda_aol_ti1 = false;
   mazda_aol_manual = false;
+  mazda_aol_main_hold = false;
   mazda_aol_required_sources = 15U;
   mazda_aol_startup_pending = true;
   mazda_aol_requested = false;
@@ -83,7 +88,8 @@ static uint8_t mazda_aol_request_mask(void) {
   uint8_t request = 0U;
   const uint32_t now = microsecond_timer_get();
   const uint32_t grant_age = safety_get_ts_elapsed(now, mazda_aol_grant_ts);
-  const bool pending_expired = mazda_aol_pending && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
+  // MAIN off, a fault, a stale source or a lost host still clears a held grant.
+  const bool pending_expired = mazda_aol_pending && !mazda_aol_main_held && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool expired = mazda_aol_requested &&
     (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   if (relay_malfunction || expired || pending_expired || safety_rx_checks_invalid ||
@@ -192,6 +198,7 @@ static void mazda_aol_cruise(bool available, bool engaged) {
       mazda_aol_session = false;
     } else if (mazda_aol_neutral) {
       mazda_aol_grant();
+      mazda_aol_main_held = mazda_aol_main_hold;
       mazda_aol_neutral = false;
     } else {
     }

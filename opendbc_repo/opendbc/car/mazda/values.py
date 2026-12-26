@@ -56,6 +56,7 @@ class MazdaFlags(IntFlag):
   NO_FSC = 32
   NO_MRCC = 64
   MANUAL_TRANSMISSION = 128
+  AOL_MAIN_HOLD = 256  # safetyParam only, CX-30: Panda keeps a MAIN-on steering grant until openpilot asks for it
 
 
 # Alias for modules/tests ported from scarab that use the older enum name

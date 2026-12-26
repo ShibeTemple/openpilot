@@ -39,6 +39,7 @@ static const uint16_t MAZDA_FLAG_RADAR_INTERCEPTOR = 16;
 static const uint16_t MAZDA_FLAG_NO_FSC = 32;
 static const uint16_t MAZDA_FLAG_NO_MRCC = 64;
 static const uint16_t MAZDA_FLAG_MANUAL_TRANSMISSION = 128;
+static const uint16_t MAZDA_FLAG_AOL_MAIN_HOLD = 256;  // CX-30, GEN2 only
 
 static bool gen1 = false;
 static bool gen2 = false;
@@ -50,7 +51,7 @@ static bool mazda_ti_ready = false;
 
 static bool mazda_param_supported(uint16_t param) {
   return (param == 0U) || ((param & 0x1U) && ((param & ~0x79U) == 0U)) ||
-         ((param & ~0x80U) == 2U) || ((param & ~0x80U) == 4U);
+         ((param & ~0x180U) == 2U) || ((param & ~0x80U) == 4U);
 }
 
 static void mazda_interceptor_cruise(bool available, bool engaged) {
@@ -277,6 +278,7 @@ static safety_config mazda_interceptor_init(uint16_t param) {
   mazda_aol_ti1 = gen1 && torque_interceptor;
   mazda_aol_ti2 = gen2 || gen3;
   mazda_aol_manual = GET_FLAG(param, MAZDA_FLAG_MANUAL_TRANSMISSION);
+  mazda_aol_main_hold = GET_FLAG(param, MAZDA_FLAG_AOL_MAIN_HOLD);
   if (mazda_aol_ti1 || mazda_aol_ti2 || GET_FLAG(param, MAZDA_FLAG_NO_FSC)) {
     mazda_aol_required_sources = 7U;  // Cruise, gear, and steering feedback.
   }
