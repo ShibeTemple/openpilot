@@ -3,8 +3,9 @@
 not engaged.
 
 Every minute (or right away after SYNC in Network > Advanced), and only while the car is off, or on with openpilot neither
-engaged nor steering (disengaged_ok). It runs all the time but does nothing else meanwhile: engaging stops an upload partway,
-and the drive in progress is left for later.
+engaged nor steering (disengaged_ok). It runs all the time but does nothing else meanwhile: engaging stops an upload partway.
+With the car on it also waits out startup, heat and low memory, and limits its speed (ONROAD_*). Finished segments of the
+drive in progress are sent too: in accessory mode the device stays onroad, so the last drive still counts as in progress.
   1. hello: version, settings, Ghost Mode, free space, and each tune's learned values
   2. inventory: every finished segment and its files, and each drive's steering-watch file
   3. uploads what the server asks for, in its order (qlogs, then qcamera, then rlogs, newest drives first; full video
@@ -35,6 +36,13 @@ UPLOADABLE = ("qlog", "qlog.zst", "qlog.bz2", "rlog", "rlog.zst", "rlog.bz2", "q
               "dcamera.hevc")
 IDLE_PERIOD = 60.0
 CHECK_PERIOD = 0.25  # how often a running upload checks that it may go on
+# With the car on, syncing stays out of openpilot's way (see also main: low priority, off the driving cores)
+ONROAD_START_DELAY = 30.0  # s for openpilot to start up
+ONROAD_HOLD = 10.0  # s to wait after being stopped, so a brief disengagement doesn't start a file over
+ONROAD_MAX_TEMP = 85.0  # C; hardwared calls the device overheated at 96
+ONROAD_MAX_MEMORY = 85  # %; openpilot raises Low Memory at 90
+ONROAD_MAX_RATE = 4 << 20  # bytes/s
+STALE = 10.0  # s without a message: its process isn't running, so it isn't driving either
 MAX_BACKOFF = 600.0
 USER_AGENT = "bradley-connect-device/1"
 TLS_PROOF_CONTEXT = "bradley-connect-tls-v1"  # tools/bradley_connect/bradley_connect/device_api.py
@@ -336,11 +344,12 @@ def _sort_key(name: str):
 
 
 def inventory(root: str | None = None, skip_route: str = "") -> dict:
-  """Finished segments and steering-watch files. skip_route: the drive in progress, which is still growing."""
+  """Finished segments and steering-watch files. skip_route: the drive in progress, whose steering-watch file is still
+  growing; its finished segments are included."""
   root = root or log_root()
   segments = []
   try:
-    names = sorted((n for n in os.listdir(root) if "--" in n and not (skip_route and n.startswith(skip_route + "--"))), key=_sort_key)
+    names = sorted((n for n in os.listdir(root) if "--" in n), key=_sort_key)
   except OSError:
     names = []
   for name in names:
@@ -432,24 +441,46 @@ def network_ok(sm) -> tuple[bool, str]:
 
 
 def disengaged_ok(sm) -> tuple[bool, str]:
-  """The car is off, or on with openpilot neither engaged nor steering (Always On Lateral). Unsure counts as engaged."""
+  """The car is off, or on with openpilot neither engaged nor steering (Always On Lateral).
+
+  The valid flags don't matter: in accessory mode part of the car's CAN is silent, which marks aolAxisState invalid for
+  as long as it lasts, but what it says about engagement still holds."""
   if not sm["deviceState"].started:
     return True, ""
-  known = [s for s in ("selfdriveState", "aolAxisState") if s == "selfdriveState" or sm.seen[s]]  # no axis: no AOL
-  if not all(sm.seen[s] and sm.alive[s] and sm.valid[s] for s in known):
-    return False, "paused while the car is on"
-  ss = sm["selfdriveState"]
-  if ss.enabled or ss.active:
+  now = time.monotonic()
+  recent = {s for s in ("selfdriveState", "aolAxisState") if sm.seen[s] and now - sm.recv_time[s] < STALE}
+  ss, axis = sm["selfdriveState"], sm["aolAxisState"]
+  if "selfdriveState" in recent and (ss.enabled or ss.active):
     return False, "paused while openpilot is engaged"
-  if "aolAxisState" in known and (sm["aolAxisState"].lateralActive or sm["aolAxisState"].longitudinalActive):
+  if "aolAxisState" in recent and (axis.lateralActive or axis.longitudinalActive):
     return False, "paused while openpilot is steering"
   return True, ""
+
+
+def load_ok(sm) -> tuple[bool, str]:
+  """With the car on: openpilot has started up and the device has heat and memory to spare."""
+  from openpilot.cereal import log
+  ds = sm["deviceState"]
+  if not ds.started:
+    return True, ""
+  if time.monotonic() - ds.startedMonoTime * 1e-9 < ONROAD_START_DELAY:
+    return False, "waiting for openpilot to start"
+  if ds.thermalStatus != log.DeviceState.ThermalStatus.ok or ds.maxTempC > ONROAD_MAX_TEMP:
+    return False, "paused while the device is hot"
+  if ds.memoryUsagePercent > ONROAD_MAX_MEMORY:
+    return False, "paused while memory is low"
+  return True, ""
+
+
+def quiet_ok(sm) -> tuple[bool, str]:
+  ok, why = disengaged_ok(sm)
+  return load_ok(sm) if ok else (ok, why)
 
 
 def may_sync(sm) -> tuple[bool, str]:
   if not sm.seen["deviceState"]:
     return False, "starting"
-  ok, why = disengaged_ok(sm)
+  ok, why = quiet_ok(sm)
   return network_ok(sm) if ok else (ok, why)
 
 
@@ -461,7 +492,7 @@ def route_in_progress(sm) -> str:
 
 
 class Paused(Exception):
-  """openpilot engaged or started steering, or the network changed during an upload."""
+  """openpilot engaged or started steering, the device got busy or hot, or the network changed during an upload."""
 
 
 class GuardedFile:
@@ -481,7 +512,10 @@ class GuardedFile:
       ok, why = may_sync(self.sm)
       if not ok:
         raise Paused(why)
-    return self.f.read(size)
+    data = self.f.read(size)
+    if self.sm["deviceState"].started:
+      time.sleep(len(data) / ONROAD_MAX_RATE)
+    return data
 
   def seek(self, *args) -> int:
     return self.f.seek(*args)
@@ -534,10 +568,12 @@ def sync(client: Client, sm, status: dict) -> int:
 
 def main() -> None:
   import openpilot.cereal.messaging as messaging
+  from openpilot.common.realtime import set_core_affinity
   try:
     os.nice(10)
   except OSError:
     pass
+  set_core_affinity([0, 1, 2])  # driving runs on the others
   # wakes at deviceState's 2 Hz; the others are only looked at
   sm = messaging.SubMaster(["deviceState", "selfdriveState", "aolAxisState"], poll="deviceState")
   status: dict = {"state": "idle", "message": "", "last_ok": 0.0, "sent": 0}
@@ -546,12 +582,17 @@ def main() -> None:
   prefs_set, prefs_tried = False, -1e9
   ts_checked = -1e9
   paused = ""
+  hold_until = 0.0
   while True:
     sm.update(2000)
     now = time.monotonic()
     if sm.seen["deviceState"]:
-      ok, why = disengaged_ok(sm)
-      if not ok:  # engaged: no files, no network, no Tailscale calls
+      ok, why = quiet_ok(sm)
+      if not ok:
+        hold_until = now + ONROAD_HOLD
+      elif sm["deviceState"].started and now < hold_until:
+        ok, why = False, paused or status["message"]
+      if not ok:  # engaged, or no room for it: no files, no network, no Tailscale calls
         if why != paused:
           config.write_status(**{**status, "state": "waiting", "message": why})
         paused = why
@@ -600,6 +641,7 @@ def main() -> None:
     except Paused as e:
       status.update(state="waiting", message=str(e))
       next_try = 0.0  # carry on as soon as it may
+      hold_until = time.monotonic() + ONROAD_HOLD
     except (PermissionError, ServerIdentityError) as e:
       status.update(state="error", message=str(e))
       next_try = time.monotonic() + MAX_BACKOFF

@@ -82,7 +82,7 @@ class FakeSM:
 
   def __init__(self, metered=False):
     from openpilot.cereal import log
-    self.state = types.SimpleNamespace(networkType=log.DeviceState.NetworkType.wifi, networkMetered=metered)
+    self.state = types.SimpleNamespace(started=False, networkType=log.DeviceState.NetworkType.wifi, networkMetered=metered)
 
   def update(self, timeout=0):
     pass
@@ -133,7 +133,9 @@ def test_pair_sync_browse_download(server, browser, device):
   # sync until nothing is left; nothing on a metered connection
   client = d.Client(cfg)
   status = {"state": "idle"}
-  assert d.sync(client, FakeSM(metered=True), status) == 0
+  with pytest.raises(d.Paused, match="metered"):
+    d.sync(client, FakeSM(metered=True), status)
+  assert db.one("SELECT COUNT(*) AS n FROM segments WHERE have LIKE '%qlog%'")["n"] == 0
   sent = d.sync(client, FakeSM(), status)
   assert sent == 3 + 3 + 1  # qlogs, qcameras, the one rlog; route B is still recording
   assert d.sync(client, FakeSM(), status) == 0

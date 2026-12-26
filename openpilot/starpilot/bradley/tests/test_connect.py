@@ -1,6 +1,7 @@
 """Bradley Connect on the device: server address, saved token, and what it offers to upload."""
 import os
 import stat
+import time
 
 import pytest
 
@@ -422,11 +423,13 @@ def test_only_other_sites_still_says_so(store, monkeypatch):
 
 class Sm(dict):
   """SubMaster as the daemon uses it; on_update plays the car changing while a file is being sent."""
-  def __init__(self, started, enabled=False, steering=False, metered=False, network="wifi"):
-    device = log.DeviceState.new_message(started=started, networkType=network, networkMetered=metered)
+  def __init__(self, started, enabled=False, steering=False, metered=False, network="wifi", on_for=600.0, **device):
+    device = log.DeviceState.new_message(started=started, networkType=network, networkMetered=metered,
+                                         startedMonoTime=int(max(0.0, time.monotonic() - on_for) * 1e9), **device)
     super().__init__(deviceState=device, selfdriveState=log.SelfdriveState.new_message(enabled=enabled),
                      aolAxisState=custom.AolAxisState.new_message(lateralActive=steering))
     self.seen = self.alive = self.valid = dict.fromkeys(self, True)
+    self.recv_time = dict.fromkeys(self, time.monotonic())
     self.on_update = lambda: None
 
   def update(self, timeout=0):
@@ -438,21 +441,47 @@ class Sm(dict):
   ({"started": False, "enabled": True, "steering": True}, True),  # car off: the last drive's state says nothing
   ({"started": True, "enabled": True}, False), ({"started": True, "steering": True}, False),
   ({"started": True, "metered": True}, False), ({"started": False, "metered": True}, False),
-  ({"started": True, "network": "cell4G"}, False)])
+  ({"started": True, "network": "cell4G"}, False),
+  ({"started": True, "on_for": 5.0}, False),  # openpilot is still starting up
+  ({"started": True, "maxTempC": 84.0, "memoryUsagePercent": 80}, True),
+  ({"started": True, "maxTempC": 86.0}, False), ({"started": True, "memoryUsagePercent": 86}, False),
+  ({"started": True, "thermalStatus": "overheated"}, False),
+  ({"started": False, "maxTempC": 86.0, "memoryUsagePercent": 86, "on_for": 5.0}, True)])
 def test_syncs_only_with_the_car_off_or_not_engaged_on_unmetered_wifi(car, allowed):
   assert daemon.may_sync(Sm(**car))[0] is allowed
 
 
-@pytest.mark.parametrize("check", ["seen", "alive", "valid"])
-@pytest.mark.parametrize("service", ["selfdriveState", "aolAxisState"])
-def test_not_knowing_the_engagement_counts_as_engaged(check, service):
-  sm = Sm(started=True)
-  setattr(sm, check, {**getattr(sm, check), service: False})
-  # No axis state at all means Always On Lateral is not running; one that went stale or invalid is unknown.
-  assert daemon.may_sync(sm)[0] is (check == "seen" and service == "aolAxisState")
+@pytest.mark.parametrize("steering", [False, True])
+def test_accessory_mode_syncs_although_the_car_state_is_invalid(steering):
+  """Part of the CAN is silent, so aolAxisState (and carState) stay invalid. Only steering itself may block."""
+  sm = Sm(started=True, steering=steering)
+  sm.valid = {**sm.valid, "aolAxisState": False}
+  assert daemon.may_sync(sm)[0] is not steering
 
 
-def test_inventory_leaves_the_drive_in_progress_for_later(store, monkeypatch, tmp_path):
+@pytest.mark.parametrize("engaged", [{"enabled": True}, {"steering": True}])
+def test_engagement_counts_until_its_process_has_been_silent_for_a_while(engaged):
+  sm = Sm(started=True, **engaged)
+  for age, allowed in ((1.0, False), (daemon.STALE + 1.0, True)):  # the last drive's state, or a process that never came up
+    sm.recv_time = dict.fromkeys(sm, time.monotonic() - age)
+    assert daemon.may_sync(sm)[0] is allowed
+  sm.seen = {**sm.seen, "selfdriveState": False, "aolAxisState": False}
+  assert daemon.may_sync(sm)[0]
+
+
+def test_uploads_are_slowed_down_only_with_the_car_on(monkeypatch, tmp_path):
+  slept = []
+  monkeypatch.setattr(daemon.time, "sleep", slept.append)
+  (tmp_path / "f").write_bytes(bytes(1 << 20))
+  for started in (False, True):
+    with open(tmp_path / "f", "rb") as f:
+      guarded = daemon.GuardedFile(f, Sm(started=started))
+      while guarded.read(16384):
+        pass
+    assert sum(slept) == pytest.approx((1 << 20) / daemon.ONROAD_MAX_RATE if started else 0.0)
+
+
+def test_inventory_has_the_finished_segments_of_the_drive_in_progress(store, monkeypatch, tmp_path):
   from openpilot.starpilot.bradley import steerwatchd
   root, side = tmp_path / "realdata", tmp_path / "side"
   side.mkdir()
@@ -460,11 +489,12 @@ def test_inventory_leaves_the_drive_in_progress_for_later(store, monkeypatch, tm
   for name in ("00000001--aaaa--0", "00000002--bbbb--0", "00000002--bbbb--1"):
     (root / name).mkdir(parents=True)
     (root / name / "qlog.zst").write_bytes(b"x")
+  (root / "00000002--bbbb--1" / "rlog.lock").write_bytes(b"")  # being recorded
   for name in ("00000001--aaaa", "00000002--bbbb"):
     (side / f"{name}.json").write_text("{}")
   have = daemon.inventory(str(root), skip_route="00000002--bbbb")
-  assert [s["name"] for s in have["segments"]] == ["00000001--aaaa--0"] and list(have["sidecars"]) == ["00000001--aaaa"]
-  assert len(daemon.inventory(str(root))["segments"]) == 3
+  assert [s["name"] for s in have["segments"]] == ["00000001--aaaa--0", "00000002--bbbb--0"]
+  assert list(have["sidecars"]) == ["00000001--aaaa"]  # the steering-watch file is still growing
 
 
 @pytest.mark.parametrize("engages", [False, True])
@@ -511,3 +541,46 @@ def test_engaging_stops_an_upload_partway(monkeypatch, tmp_path, engages):
     server.shutdown()
     server.server_close()
   assert (got["bytes"] < size // 2) is engages
+
+
+def test_the_daemon_syncs_in_accessory_mode_and_waits_a_little_after_steering_stops(store, monkeypatch):
+  """main() itself, onroad with an invalid aolAxisState throughout, on a clock that moves 0.5 s per deviceState."""
+  import openpilot.cereal.messaging as messaging
+  from openpilot.common import realtime
+  clock, start, synced, statuses = [10_000.0], 10_000.0, [], []
+
+  class Done(Exception):
+    pass
+
+  def steering():
+    return 20.0 <= clock[0] - start < 40.0
+
+  class FakeSubMaster(Sm):
+    def __init__(self, services, poll):
+      super().__init__(started=True)
+      assert set(services) == set(self)
+      self.valid = {**self.valid, "aolAxisState": False}
+
+    def update(self, timeout=0):
+      clock[0] += 0.5
+      if clock[0] - start > 80.0:
+        raise Done
+      self.recv_time = dict.fromkeys(self, clock[0])
+      self["aolAxisState"] = custom.AolAxisState.new_message(lateralActive=steering())
+
+  def sync(client, sm, status):
+    synced.append(clock[0] - start)
+    return 1  # there is more: again in 5 s
+
+  monkeypatch.setattr(daemon.time, "monotonic", lambda: clock[0])
+  monkeypatch.setattr(daemon.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+  monkeypatch.setattr(messaging, "SubMaster", FakeSubMaster)
+  monkeypatch.setattr(realtime, "set_core_affinity", lambda cores: None)
+  monkeypatch.setattr(daemon.os, "nice", lambda n: 0)
+  monkeypatch.setattr(daemon, "sync", sync)
+  monkeypatch.setattr(config, "load", lambda: {**config.DEFAULTS, "server": "http://x", "token": "t", "device_id": "d"})
+  monkeypatch.setattr(config, "write_status", lambda **value: statuses.append(value["message"]))
+  with pytest.raises(Done):
+    daemon.main()
+  assert [t for t in synced if t < 20.0] and not [t for t in synced if 20.0 <= t < 40.0 + daemon.ONROAD_HOLD - 2.0]
+  assert [t for t in synced if t > 50.0] and "paused while openpilot is steering" in statuses
