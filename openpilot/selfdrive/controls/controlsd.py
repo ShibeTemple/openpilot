@@ -592,11 +592,10 @@ class Controls:
       # What the car was really sent: lets a vehicle policy see another system driving the pedals (CX-30 MRCC)
       from dataclasses import replace as _replace
       longitudinal_context = _replace(longitudinal_context, sent_accel=float(self.sm['carOutput'].actuatorsOutput.accel))
-    stock_acc_active = (CC.longActive and self.CP.brand == 'mazda' and
+    # Bradley's menu: not the CX-30. Gen2LongitudinalPolicy compares what the car was sent instead, as openpilot can be
+    # driving here too (openpilot 1.0 mode; Blended with a close lead, crawling or 4 bars).
+    stock_acc_active = (CC.longActive and self.CP.brand == 'mazda' and self.CP.carFingerprint != 'MAZDA_CX_30' and
                         longitudinal_context.experimental_mode is not True and self.params.get_bool("BlendedACC"))
-    if stock_acc_active:
-      from opendbc.car.mazda.bradley import mrcc_has_pedals  # Bradley's menu: the CX-30 measures it
-      stock_acc_active = mrcc_has_pedals(self.CP, self.LoC, longitudinal_context.sent_accel)
     pid_accel_limits = self.CI.get_pid_accel_limits(
       self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS, faster_takeoffs=longitudinal_context.faster_takeoffs)
     from opendbc.car.tesla.preap.pedal_profile import accel_limits as preap_pedal_limits

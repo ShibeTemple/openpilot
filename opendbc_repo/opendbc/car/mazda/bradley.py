@@ -542,20 +542,6 @@ def gen2_long_policy_for(cp):
   return policy
 
 
-def mrcc_has_pedals(cp, loc, sent_accel) -> bool:
-  """controlsd, with BlendedACC on outside experimental mode: whether MRCC is driving, so LongControl's PID must stay clear.
-
-  MoreTore takes that for granted. On the CX-30 openpilot also drives then: always in the openpilot 1.0 mode, and in
-  Blended for a close lead, crawling and 4 bars. Gen2LongitudinalPolicy handles MRCC's share itself; without it (tune
-  off) this goes by what the car was sent."""
-  if cp.carFingerprint != CAR.MAZDA_CX_30:
-    return True
-  if getattr(getattr(getattr(loc, "extension", None), "vehicle_policy", None), "tracks_sent_accel", False):
-    return False
-  from opendbc.car.mazda.gen2_longitudinal import mrcc_shares_pedals
-  return not at_start()[OPENPILOT_10] and bool(mrcc_shares_pedals(sent_accel, loc.last_output_accel))
-
-
 def _blended_acc() -> bool:
   try:
     from openpilot.common.params import Params

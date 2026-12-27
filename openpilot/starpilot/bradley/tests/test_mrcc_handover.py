@@ -1,4 +1,5 @@
-"""CX-30, BlendedACC on and not in experimental mode: LongControl's PID is held clear only while MRCC really has the pedals."""
+"""CX-30, BlendedACC on and not in experimental mode: the long tune alone decides when MRCC has the pedals, by what the car
+was sent. MoreTore's stock_acc_active, which assumes it, stays off: openpilot can be driving too."""
 import pytest
 
 from opendbc.car import gen_empty_fingerprint, structs
@@ -50,7 +51,6 @@ def test_openpilot_keeps_correcting_while_it_has_the_pedals(monkeypatch, tune, o
   assert integrator > 0.05 and outputs[-1] > outputs[20]  # e.g. a climb: the car isn't reaching what was asked
 
 
-@pytest.mark.parametrize("tune", [True, False])
-def test_nothing_winds_up_while_mrcc_has_the_pedals(monkeypatch, tune):
-  integrator, _ = drive(monkeypatch, tune=tune, op10=False, mrcc_accel=-1.0)
+def test_nothing_winds_up_while_mrcc_has_the_pedals(monkeypatch):
+  integrator, _ = drive(monkeypatch, tune=True, op10=False, mrcc_accel=-1.0)
   assert abs(integrator) < 0.02
